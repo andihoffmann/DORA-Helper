@@ -920,6 +920,20 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 
+    if (request.action === "scopusBuchkapitel") {
+        holeScopusBuchkapitel(request.eid, request.doi)
+            .then(data => sendResponse({ success: true, data: data }))
+            .catch(err => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+
+    if (request.action === "buchEditoren") {
+        holeBuchEditoren(request.isbns || [], request.doi || '')
+            .then(data => sendResponse({ success: true, data: data }))
+            .catch(err => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+
     if (request.action === "kiCheckDatensatz") {
         kiCheckDatensatz(request)
             .then(data => sendResponse({ success: true, data: data }))
@@ -2082,6 +2096,252 @@ async function fetchDoraAutocomplete(url) {
         // "nicht im Vokabular").
         throw e;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Buchkapitel aus Scopus (Abstract Retrieval API)
+//
+// Crossref vertauscht bei Buchkapiteln oft Buch- und Serientitel (beide
+// stehen ungeordnet in container-title). Scopus trennt sie sauber: bei einer
+// Buchreihe (source/@type "k") ist sourcetitle die Serie und issuetitle das
+// Buch; bei einem Einzelbuch ("b") ist sourcetitle das Buch.
+// Abgefragt wird ueber die EID, sonst ueber die DOI. Die Sicht FULL liefert
+// die Editoren (contributor-group); ohne Berechtigung dafuer faellt die
+// Abfrage auf META_ABS zurueck (dann ohne Editoren).
+// ---------------------------------------------------------------------------
+function scopusText(wert) {
+    if (wert == null) return '';
+    if (typeof wert === 'string' || typeof wert === 'number') return String(wert).trim();
+    if (Array.isArray(wert)) return wert.map(scopusText).filter(Boolean).join(' ').trim();
+    if (typeof wert === 'object') {
+        if ('$' in wert) return scopusText(wert['$']);
+        // Gemischter Inhalt (z.B. Titel mit <inf>): Teile aneinanderhaengen
+        return Object.keys(wert).filter(k => !k.startsWith('@')).map(k => scopusText(wert[k])).join('').trim();
+    }
+    return '';
+}
+
+function alsListe(wert) {
+    if (wert == null) return [];
+    return Array.isArray(wert) ? wert : [wert];
+}
+
+// Scopus haengt an Abstracts die Copyright-Zeile an ("© 2024 Springer ...")
+function scopusAbstractBereinigen(text) {
+    if (!text) return '';
+    return text
+        .replace(/\s*(©|\(c\)|Copyright ©?)\s*\d{4}.*$/is, '')
+        .replace(/^\s*(©|\(c\)|Copyright ©?)\s*\d{4}[^.]*\.\s*/i, '')
+        .trim();
+}
+
+function scopusPersonen(liste) {
+    return alsListe(liste)
+        .slice()
+        .sort((a, b) => (parseInt(a['@seq'], 10) || 0) - (parseInt(b['@seq'], 10) || 0))
+        .map(p => {
+            const bevorzugt = p['preferred-name'] || {};
+            const family = scopusText(p['ce:surname']) || scopusText(bevorzugt['ce:surname']);
+            const given = scopusText(p['ce:given-name']) || scopusText(bevorzugt['ce:given-name'])
+                || scopusText(p['ce:initials']) || scopusText(bevorzugt['ce:initials']);
+            return { family, given };
+        })
+        .filter(p => p.family);
+}
+
+async function holeScopusBuchkapitel(eid, doi) {
+    const schluessel = await elsevierSchluessel();
+    if (!schluessel) throw new Error('Kein Scopus/Elsevier-Schlüssel hinterlegt.');
+
+    let pfad = null;
+    if (eid) {
+        const roh = String(eid).trim();
+        pfad = 'eid/' + encodeURIComponent(roh.startsWith('2-s2.0-') ? roh : '2-s2.0-' + roh.replace(/\D/g, ''));
+    } else if (doi) {
+        pfad = 'doi/' + encodeURIComponent(String(doi).trim());
+    }
+    if (!pfad) throw new Error('Weder Scopus-EID noch DOI vorhanden.');
+
+    const token = await elsevierInsttoken();
+    const kopf = { 'Accept': 'application/json', 'X-ELS-APIKey': schluessel };
+    if (token) kopf['X-ELS-Insttoken'] = token;
+
+    let antwort = null;
+    let sicht = null;
+    for (const v of ['FULL', 'META_ABS']) {
+        const res = await fetch(`https://api.elsevier.com/content/abstract/${pfad}?view=${v}`, { headers: kopf });
+        if (res.ok) { antwort = await res.json(); sicht = v; break; }
+        if (res.status === 404) throw new Error('Scopus kennt diesen Datensatz nicht (404).');
+        // 401/403: Sicht nicht freigeschaltet -> naechste probieren
+        if (res.status !== 401 && res.status !== 403) throw new Error(`Scopus-Fehler HTTP ${res.status}`);
+    }
+    if (!antwort) throw new Error('Scopus verweigert den Zugriff (Schlüssel/Berechtigung prüfen).');
+
+    const arr = antwort['abstracts-retrieval-response'] || {};
+    const core = arr.coredata || {};
+    const head = (arr.item && arr.item.bibrecord && arr.item.bibrecord.head) || {};
+    const quelle = head.source || {};
+    const typ = (quelle['@type'] || core['source-type'] || '').toLowerCase();
+
+    // Titel
+    const kapitelTitel = scopusText(head['citation-title']) || scopusText(core['dc:title']);
+    const quellTitel = scopusText(quelle.sourcetitle) || scopusText(core['prism:publicationName']);
+    const heftTitel = scopusText(quelle.issuetitle);
+    const aggregation = (core['prism:aggregationType'] || '').toLowerCase();
+    const istReihe = typ === 'k' || aggregation === 'book series';
+
+    let buchTitel = '';
+    let serienTitel = '';
+    if (istReihe) {
+        serienTitel = quellTitel;
+        buchTitel = heftTitel; // kann fehlen - dann lieber leer als die Serie
+    } else {
+        buchTitel = quellTitel || heftTitel;
+        // Einzelbuch/Proceedings mit eigenem Bandtitel: issuetitle ist das Buch,
+        // sourcetitle dann der uebergeordnete Titel
+        if (heftTitel && quellTitel && heftTitel !== quellTitel) {
+            buchTitel = heftTitel;
+            serienTitel = quellTitel;
+        }
+    }
+
+    // Band, Seiten
+    const volIss = (quelle.volisspag && quelle.volisspag.voliss) || {};
+    const seiten = (quelle.volisspag && quelle.volisspag.pagerange) || {};
+    const band = volIss['@volume'] || core['prism:volume'] || '';
+    const ersteSeite = seiten['@first'] || core['prism:startingPage'] || '';
+    const letzteSeite = seiten['@last'] || core['prism:endingPage'] || '';
+
+    // ISBN / ISSN (Liste oder Einzelwert, als Objekt oder Text)
+    const isbns = [...alsListe(quelle.isbn), ...alsListe(core['prism:isbn'])]
+        .map(scopusText).flatMap(s => s.split(/[\s,;]+/)).map(s => s.replace(/[^0-9Xx]/g, '')).filter(s => s.length === 10 || s.length === 13);
+    const issns = [...alsListe(quelle.issn), ...alsListe(core['prism:issn'])]
+        .map(scopusText).flatMap(s => s.split(/[\s,;]+/)).map(s => s.replace(/[^0-9Xx]/g, '')).filter(s => s.length === 8)
+        .map(s => s.slice(0, 4) + '-' + s.slice(4).toUpperCase());
+
+    // Verlag, Jahr
+    const verlagObj = alsListe(quelle.publisher)[0] || {};
+    const verlag = scopusText(verlagObj.publishername) || scopusText(core['dc:publisher']);
+    const ort = scopusText(verlagObj.publisheraddress) || '';
+    const jahr = (quelle.publicationyear && quelle.publicationyear['@first'])
+        || (quelle.publicationdate && scopusText(quelle.publicationdate.year))
+        || (core['prism:coverDate'] || '').slice(0, 4);
+
+    // Autoren (Reihenfolge nach @seq), Editoren aus contributor-group
+    const autoren = scopusPersonen(arr.authors && arr.authors.author);
+    const editoren = scopusPersonen(
+        alsListe(quelle['contributor-group'])
+            .map(g => g.contributor)
+            .flatMap(alsListe)
+            .filter(c => !c['@role'] || /^edit/i.test(c['@role']))
+    );
+
+    const abstractRoh = scopusText(core['dc:description'])
+        || scopusText(head.abstracts && head.abstracts.abstract && head.abstracts.abstract['ce:para']);
+
+    return {
+        quelle: 'Scopus',
+        sicht,
+        eid: core.eid || '',
+        doi: core['prism:doi'] || '',
+        quelltyp: typ,
+        kapitelTitel,
+        buchTitel,
+        serienTitel,
+        serienBand: istReihe ? String(band) : '',
+        band: istReihe ? '' : String(band),
+        serienIssn: (istReihe || serienTitel) ? (issns[0] || '') : '',
+        ersteSeite: String(ersteSeite),
+        letzteSeite: String(letzteSeite),
+        isbn: isbns[0] || '',
+        isbns: [...new Set(isbns)],
+        verlag,
+        ort,
+        jahr: String(jahr || ''),
+        autoren,
+        editoren,
+        abstract: scopusAbstractBereinigen(abstractRoh)
+    };
+}
+
+// Editoren des Buches nachschlagen, wenn weder Scopus noch das Crossref-
+// Kapitel welche nennen. Crossref fuehrt sie meist nur am Datensatz des
+// ganzen Buches (book/edited-book), der ueber die ISBN zu finden ist.
+// Stichprobe 2026-12: Kapitel 2/40 mit Editoren, ueber die Buch-ISBN 15/40.
+const BUCH_TYPEN = ['edited-book', 'book', 'monograph', 'reference-book', 'book-set'];
+
+function crossrefPersonen(liste) {
+    return (liste || [])
+        .map(p => ({ family: p.family || p.name || '', given: p.given || '' }))
+        .filter(p => p.family);
+}
+
+// Buch-Datensatz in Crossref suchen: liefert Buchtitel und Editoren.
+// Reihenfolge: Editoren am Kapitel; Buch-DOI aus der Kapitel-DOI ("_<Nr>"
+// abschneiden, Springer & Co.); sonst ueber die ISBN mit Typfilter (ohne ihn
+// kommen zuerst die Kapitel und das Buch faellt aus den Treffern).
+async function holeBuchEditoren(isbns, doi) {
+    const mail = 'mailto=dora@lib4ri.ch';
+    // Crossref drosselt Suchabfragen (HTTP 429), besonders wenn die DOI-Box
+    // gerade parallel abfragt: dann kurz warten und bis zu dreimal neu versuchen
+    const holeJson = async (url) => {
+        for (let versuch = 0; versuch < 4; versuch++) {
+            try {
+                const res = await fetch(url);
+                if (res.status === 429 || res.status === 503) {
+                    const warte = Math.min(parseFloat(res.headers.get('Retry-After')) * 1000 || 0, 5000) || 800 * (versuch + 1);
+                    await new Promise(r => setTimeout(r, warte));
+                    continue;
+                }
+                return res.ok ? ((await res.json()).message || null) : null;
+            } catch (e) { return null; }
+        }
+        return null;
+    };
+    const titelVon = (m) => {
+        const t = (m.title && m.title[0]) || '';
+        const u = (m.subtitle && m.subtitle[0]) || '';
+        return (u && !t.includes(u) ? `${t}: ${u}` : t).trim();
+    };
+
+    let kapitelEditoren = [];
+    let buch = null;
+
+    if (doi) {
+        const kapitel = await holeJson(`https://api.crossref.org/works/${encodeURIComponent(doi)}?${mail}`);
+        if (kapitel) {
+            kapitelEditoren = crossrefPersonen(kapitel.editor);
+            if (!isbns || !isbns.length) isbns = kapitel.ISBN || [];
+        }
+        const buchDoi = /_\d+$/.test(doi) ? doi.replace(/_\d+$/, '') : '';
+        if (buchDoi) {
+            const m = await holeJson(`https://api.crossref.org/works/${encodeURIComponent(buchDoi)}?${mail}`);
+            if (m && BUCH_TYPEN.includes(m.type)) buch = m;
+        }
+    }
+
+    if (!buch) {
+        const liste = [...new Set((isbns || []).map(i => String(i).replace(/[^0-9Xx]/g, '')).filter(i => i.length === 10 || i.length === 13))].slice(0, 4);
+        const typen = BUCH_TYPEN.map(t => 'type:' + t).join(',');
+        for (const isbn of liste) {
+            const m = await holeJson(`https://api.crossref.org/works?filter=isbn:${isbn},${typen}&rows=5&select=DOI,type,title,subtitle,editor&${mail}`);
+            const items = (m && m.items) || [];
+            buch = items.find(it => it.editor && it.editor.length) || items[0] || null;
+            if (buch) break;
+        }
+    }
+
+    const buchEditoren = buch ? crossrefPersonen(buch.editor) : [];
+    let editoren = [], quelle = '';
+    if (kapitelEditoren.length) { editoren = kapitelEditoren; quelle = 'Crossref (Kapitel)'; }
+    else if (buchEditoren.length) { editoren = buchEditoren; quelle = 'Crossref (Buch ' + buch.DOI + ')'; }
+
+    return {
+        editoren,
+        quelle,
+        buchTitel: buch ? titelVon(buch) : '',
+        buchDoi: buch ? buch.DOI : ''
+    };
 }
 
 async function fetchScopusMetadata(doi, apiKey) {

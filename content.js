@@ -733,7 +733,8 @@ const EIGENNAME_TEILE = new Set([
     'island', 'islands', 'insel', 'île', 'isola', 'sea', 'meer', 'mer', 'mare',
     'nord', 'süd', 'sud', 'ost', 'est', 'west', 'ovest', 'north', 'south',
     'eastern', 'western', 'northern', 'southern', 'central', 'zentral', 'centrale',
-    'basin', 'becken', 'bassin', 'bacino', 'plateau', 'massif', 'massiv'
+    'basin', 'becken', 'bassin', 'bacino', 'plateau', 'massif', 'massiv',
+    'glacier', 'glaciers', 'gletscher', 'ghiacciaio', 'mount', 'mont', 'pass', 'piz', 'pizzo'
 ]);
 
 // Woerter, ueber die nichts auszusagen ist: Abkuerzungen, Formeln, Zahlen,
@@ -784,6 +785,57 @@ function istTeilEinesOrtsnamens(woerter, index) {
         return true;
     }
     return false;
+}
+
+// Hausregeln (Andre, 2026-12): nach Doppelpunkt/Semikolon klein, ausser es
+// folgt ein vollstaendiger Satz; nach Bindestrich klein. Ausnahmen wie beim
+// Umwandler (zuSentenceCase): Akronyme, Formeln, Orte, Namen mit Nummer
+// (Sentinel-2), Ortsnamen mit Vorsatz (Lake Geneva). Im Deutschen bleiben
+// Substantive gross - dort zaehlen nach dem Doppelpunkt nur Funktionswoerter,
+// und Bindestrich-Komposita (CO2-Emissionen, Nord-Süd-Gefälle) gar nicht.
+function pruefeDoppelpunktUndBindestrich(text, sprache) {
+    const funde = { doppelpunkt: [], bindestrich: [] };
+
+    const ausnahme = (kern, naechster) => {
+        const klein = kern.toLowerCase();
+        // Einzelbuchstaben: "A", "Un" usw. zaehlen - nur das englische "I" nicht
+        if (kern.length === 1) return kern === 'I';
+        if (satzWortUebergehen(kern)) return true;              // Akronyme, Zahlen, Orte, Taxa
+        if (SATZ_GROSS_BLEIBEN.has(klein)) return true;
+        if (sprache === 'en' && /[À-ÖØ-öø-ÿ]/.test(kern)) return true; // Rhône, Zürich
+        const n = satzWortKern(naechster || '');
+        if (SATZ_ORT_VORSATZ.has(klein) && n && istGrossGeschrieben(n)) return true; // Lake Geneva
+        return false;
+    };
+
+    // 1. Nach Doppelpunkt/Semikolon
+    text.split(/[:;]/).slice(1).forEach(teil => {
+        const rest = teil.trim();
+        if (!rest) return;
+        const woerter = rest.split(' ').filter(Boolean);
+        const kern = satzWortKern(woerter[0]);
+        if (!kern || !istGrossGeschrieben(kern)) return;
+        if (ausnahme(kern, woerter[1])) return;
+        if (sprache === 'de' && FUNKTIONSWOERTER.de.indexOf(kern.toLowerCase()) === -1) return;
+        const satz = rest.split(/[.!](?=\s|$)/)[0];
+        if (istVollstaendigerSatz(satz, sprache)) return;
+        funde.doppelpunkt.push(kern);
+    });
+
+    // 2. Nach Bindestrich (nicht im Deutschen)
+    if (sprache !== 'de') {
+        text.split(' ').forEach(wort => {
+            if (!/[\p{L}][-–][\p{Lu}]/u.test(wort)) return;
+            if (/\d/.test(wort)) return;                         // Sentinel-2, COVID-19
+            const teile = wort.split(/[-–]/);
+            const falsch = teile.slice(1).some(teil => {
+                const kern = satzWortKern(teil);
+                return kern && istGrossGeschrieben(kern) && !satzWortUebergehen(kern);
+            });
+            if (falsch) funde.bindestrich.push(satzWortKern(wort));
+        });
+    }
+    return funde;
 }
 
 function pruefeSatzschreibung(rohtext, optionen) {
@@ -882,7 +934,384 @@ function pruefeSatzschreibung(rohtext, optionen) {
         }
     }
 
+    // Doppelpunkt- und Bindestrich-Regel (gilt auch fuer Serientitel)
+    const regeln = pruefeDoppelpunktUndBindestrich(text, sprache);
+    if (regeln.doppelpunkt.length || regeln.bindestrich.length) {
+        const teile = [];
+        const liste = (w) => Array.from(new Set(w)).slice(0, 3).map(x => '«' + x + '»').join(', ');
+        if (regeln.doppelpunkt.length) teile.push(`nach Doppelpunkt gross (${liste(regeln.doppelpunkt)}) – klein, ausser es folgt ein vollständiger Satz`);
+        if (regeln.bindestrich.length) teile.push(`nach Bindestrich gross (${liste(regeln.bindestrich)}) – klein schreiben`);
+        return {
+            ok: false, sprache: sprache,
+            art: regeln.doppelpunkt.length ? 'doppelpunkt' : 'bindestrich',
+            woerter: [...regeln.doppelpunkt, ...regeln.bindestrich],
+            meldung: teile.join('; ') + '.'
+        };
+    }
+
     return { ok: true, sprache: sprache, art: null, woerter: [], meldung: '' };
+}
+
+// ---------------------------------------------------------------------------
+// CASE CHANGER: Titel in Sentence case umwandeln
+//
+// Nutzt dieselben Bausteine wie die Pruefung (Spracherkennung, Satzgrenzen,
+// Ortsnamen, Formeln, Abkuerzungen), damit Umwandlung und Pruefung sich
+// einig sind. Gearbeitet wird auf den Textknoten: <sub>, <sup>, <u> bleiben
+// erhalten, Kursives (<em>/<i> = Artnamen, fremdsprachige Begriffe) bleibt
+// unangetastet.
+//
+// Grenzen: Eigennamen ausserhalb der Ortsliste (Personen, Firmen, Projekte)
+// erkennt keine Regel - die werden klein und muessen von Hand zurueck.
+// Im Deutschen werden nur Funktionswoerter klein geschrieben, Substantive
+// bleiben gross; ganz in Grossbuchstaben geschriebenes Deutsch braucht daher
+// eine Nachkontrolle.
+// ---------------------------------------------------------------------------
+
+// Woerter, die in Sentence case gross bleiben, obwohl sie keine Ortsnamen sind
+const SATZ_GROSS_BLEIBEN = new Set([
+    'i', 'swiss', 'european', 'alpine', 'african', 'american', 'asian', 'arctic', 'antarctic',
+    'atlantic', 'pacific', 'mediterranean', 'english', 'german', 'french', 'italian', 'spanish',
+    'chinese', 'japanese', 'indian', 'russian', 'british', 'canadian', 'australian', 'brazilian',
+    'bayesian', 'gaussian', 'newtonian', 'darwinian', 'fourier', 'markov', 'monte', 'carlo',
+    'raman', 'schottky', 'kelvin', 'boltzmann', 'arrhenius', 'langmuir', 'weibull', 'poisson',
+    'pleistocene', 'holocene', 'miocene', 'pliocene', 'eocene', 'jurassic', 'cretaceous',
+    'triassic', 'permian', 'devonian', 'cambrian', 'quaternary', 'neolithic', 'anthropocene',
+    'covid', 'internet', 'earth'
+]);
+
+// Taxonomische Endungen (Familie, Unterfamilie, Abteilung) - gross lassen
+const SATZ_TAXON_RE = /(?:idae|aceae|inae|opsida|phyta|mycota|viridae)$/i;
+
+// Endet das Wort einen Satzteil? Danach darf das naechste Wort gross bleiben.
+function satzEndeNach(wort) {
+    return /[.:;?!]["'»”)]*$/.test(wort) || /^[–—-]$/.test(wort);
+}
+
+// Was beginnt nach diesem Wort? 'satz' nach Punkt/Frage-/Ausrufezeichen,
+// 'doppelpunkt' nach Doppelpunkt oder Semikolon, sonst nichts (auch nach
+// Gedankenstrich geht der Satz klein weiter).
+function satzAnfangNach(wort) {
+    if (/[.?!]["'»”)]*$/.test(wort) && !ABKUERZUNG_RE.test(satzWortKern(wort) + '.')) return 'satz';
+    if (/[:;]["'»”)]*$/.test(wort)) return 'doppelpunkt';
+    return null;
+}
+
+// Nach dem Doppelpunkt gross nur, wenn ein vollstaendiger Satz folgt. Erkannt
+// an einem finiten Hilfs-/Modalverb (bzw. einem eindeutigen Vollverb) oder am
+// Fragezeichen am Ende. "Climate change: A review" ist kein Satz,
+// "Forests: Why drought is the new normal" auch nicht - "Drought is the new
+// normal" schon.
+const SATZ_FINITE_VERBEN = {
+    en: ['is', 'are', 'was', 'were', 'has', 'have', 'had', 'does', 'do', 'did', 'can', 'could',
+        'will', 'would', 'may', 'might', 'must', 'shall', 'should', 'matters', 'remains', 'becomes',
+        'reveals', 'explains', 'needs', 'works'],
+    de: ['ist', 'sind', 'war', 'waren', 'hat', 'haben', 'hatte', 'wird', 'werden', 'wurde', 'wurden',
+        'kann', 'können', 'muss', 'müssen', 'soll', 'sollen', 'gibt', 'bleibt', 'braucht'],
+    fr: ['est', 'sont', 'était', 'a', 'ont', 'peut', 'peuvent', 'faut', 'doit', 'doivent'],
+    it: ['è', 'sono', 'era', 'ha', 'hanno', 'può', 'possono', 'deve', 'devono'],
+    es: ['es', 'son', 'está', 'están', 'ha', 'han', 'puede', 'pueden', 'debe']
+};
+const SATZ_EINLEITER = ['why', 'how', 'what', 'when', 'where', 'whether', 'which', 'who', 'that', 'if',
+    'warum', 'wie', 'was', 'wann', 'wo', 'ob', 'dass', 'pourquoi', 'comment', 'quand', 'perché', 'come'];
+
+function istVollstaendigerSatz(text, sprache) {
+    const t = (text || '').trim();
+    if (!t) return false;
+    if (/\?["'»”)]*$/.test(t)) return true;
+    const woerter = t.toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
+    if (woerter.length < 3) return false;
+    // Beginnt mit einem Fragewort/einer Konjunktion -> Nebensatz, kein Satz
+    if (SATZ_EINLEITER.indexOf(woerter[0]) !== -1) return false;
+    const verben = SATZ_FINITE_VERBEN[sprache] || SATZ_FINITE_VERBEN.en;
+    return woerter.some(w => verben.indexOf(w) !== -1);
+}
+
+// Einzelnes Wortteil (ohne Bindestrich) umwandeln
+function satzTeilUmwandeln(teil, kontext) {
+    const rand = /^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/u.exec(teil);
+    const vorn = rand[1], kern = rand[2], hinten = rand[3];
+    if (!kern) return teil;
+
+    if (kontext.geschrien) {
+        // Alles gross: Abkuerzungen ohne Vokal, Formeln und Orte erkennt
+        // tokenSchreibweise; der Rest wird klein
+        if (kontext.sprache === 'de') return vorn + kern.toLowerCase() + hinten;
+        return tokenSchreibweise(teil, true);
+    }
+
+    const klein = kern.toLowerCase();
+    // Was gewollt gross ist, bleibt: Akronyme, Binnenmajuskeln, Zahlen
+    if (/\d/.test(kern)) return teil;
+    if (kern.length >= 2 && kern === kern.toUpperCase()) return teil;
+    if (/[\p{Ll}][\p{Lu}]/u.test(kern)) return teil;          // pH, McDonald, TiO2
+    if (ROEMISCH_RE.test(kern) && kern.length > 1) return teil;
+    if (ABKUERZUNG_RE.test(kern + (hinten.startsWith('.') ? '.' : ''))) return teil;
+    if (GEO_NACH_KLEIN.has(klein)) return vorn + GEO_NACH_KLEIN.get(klein) + hinten;
+    // Namen mit Nummer (Sentinel-2, Landsat-8) bleiben, wie sie sind
+    if (kontext.wortMitZiffer && istGrossGeschrieben(kern)) return teil;
+    // Nach einem Bindestrich klein ("off-earth", "self-assembled") - nur
+    // Akronyme, Formeln und Orte (oben) bleiben gross
+    if (kontext.nachBindestrich) return vorn + (kontext.sprache === 'de' ? kern : klein) + hinten;
+    if (SATZ_GROSS_BLEIBEN.has(klein)) return klein === 'i' ? teil : vorn + kern.charAt(0).toUpperCase() + kern.slice(1) + hinten;
+    if (SATZ_TAXON_RE.test(kern) && istGrossGeschrieben(kern)) return teil;
+    if (kontext.ortsname) return teil;
+
+    if (kontext.sprache === 'de') {
+        // Deutsch: Substantive bleiben gross - nur Funktionswoerter werden klein
+        return FUNKTIONSWOERTER.de.indexOf(klein) !== -1 ? vorn + klein + hinten : teil;
+    }
+    return vorn + klein + hinten;
+}
+
+function grossAnfang(wort) {
+    return wort.replace(/[\p{L}]/u, b => b.toUpperCase());
+}
+
+// Vorsatzwoerter, auf die ein Name folgt ("Lake Constance", "Mount Everest")
+const SATZ_ORT_VORSATZ = new Set(['lake', 'lac', 'lago', 'mount', 'mont', 'monte', 'piz', 'pizzo',
+    'canton', 'kanton', 'cantone', 'river', 'isle', 'cape', 'gulf', 'bay']);
+
+// Welche Woerter gehoeren zu einem Ortsnamen und bleiben gross?
+//  - Titel schon in Sentence case: Grossschreibung mitten im Satz ist Absicht,
+//    die Kettenlogik der Pruefung (istTeilEinesOrtsnamens) plus direkter
+//    grosser Nachbar ("Rhône Glacier") ist verlaesslich.
+//  - Titel in Title Case: dort ist jede Kette gross, also nur eindeutige
+//    Faelle - Vorsatzwort + Name, oder Allerweltswoerter neben einem
+//    bekannten Ort/Adjektiv ("Swiss National Park"), kettenweise weitergereicht.
+function satzOrtsnamenBehalten(woerter, kontext) {
+    const n = woerter.length;
+    const behalten = new Array(n).fill(false);
+    if (kontext.geschrien) return behalten;
+
+    const kern = (i) => satzWortKern(woerter[i] || '');
+    const gross = (i) => { const k = kern(i); return !!k && istGrossGeschrieben(k); };
+    const funktionswort = (i) => (FUNKTIONSWOERTER[kontext.sprache] || FUNKTIONSWOERTER.en).indexOf(kern(i).toLowerCase()) !== -1;
+    const allerwelt = (i) => EIGENNAME_TEILE.has(kern(i).toLowerCase());
+    // In englischen Titeln sind Woerter mit Akzent (Rhône, Zürich) fast immer Namen
+    const fremdName = (i) => kontext.sprache === 'en' && gross(i) && /[À-ÖØ-öø-ÿ]/.test(kern(i));
+    const bekannt = (i) => { const k = kern(i).toLowerCase(); return GEO_NACH_KLEIN.has(k) || SATZ_GROSS_BLEIBEN.has(k) || fremdName(i); };
+    const grenzeZwischen = (i, j) => satzEndeNach(woerter[Math.min(i, j)]);
+
+    if (!kontext.titleCase) {
+        const ort = woerter.map((w, i) => istTeilEinesOrtsnamens(woerter, i));
+        for (let i = 0; i < n; i++) {
+            if (ort[i]) { behalten[i] = true; continue; }
+            const nachbar = (j) => j >= 0 && j < n && ort[j] && !grenzeZwischen(i, j);
+            if (gross(i) && !funktionswort(i) && (nachbar(i - 1) || nachbar(i + 1))) behalten[i] = true;
+        }
+        return behalten;
+    }
+
+    for (let i = 0; i < n; i++) {
+        if (SATZ_ORT_VORSATZ.has(kern(i).toLowerCase()) && i + 1 < n && gross(i + 1) && !funktionswort(i + 1) && !grenzeZwischen(i, i + 1)) {
+            behalten[i] = true;
+            behalten[i + 1] = true;
+        }
+        if (bekannt(i)) behalten[i] = true;
+    }
+    // Allerweltswoerter neben schon behaltenen Woertern mitnehmen (in beide Richtungen)
+    let weiter = true;
+    while (weiter) {
+        weiter = false;
+        for (let i = 0; i < n; i++) {
+            if (behalten[i] || !allerwelt(i) || !gross(i)) continue;
+            const links = i > 0 && behalten[i - 1] && !grenzeZwischen(i - 1, i);
+            const rechts = i + 1 < n && behalten[i + 1] && !grenzeZwischen(i, i + 1);
+            if (links || rechts) { behalten[i] = true; weiter = true; }
+        }
+    }
+    return behalten;
+}
+
+// Wandelt den Text eines Elements (Eingabefeld-Wert als HTML oder DOM-Knoten)
+// in Sentence case um. Gibt die Anzahl geaenderter Woerter zurueck.
+function satzschreibungAufKnoten(wurzel, kontext) {
+    const zustand = { erstes: true, anfang: null, doppelpunkte: 0, geaendert: 0 };
+    const doppelpunktSaetze = kontext.doppelpunktSaetze || [];
+
+    const textKnoten = [];
+    const sammeln = (knoten) => {
+        knoten.childNodes.forEach(k => {
+            if (k.nodeType === 3) textKnoten.push(k);
+            else if (k.nodeType === 1) {
+                if (/^(EM|I|CODE|SCRIPT|STYLE)$/.test(k.tagName)) {
+                    // Kursives ueberspringen, zaehlt aber als Wort
+                    if ((k.textContent || '').trim()) textKnoten.push(k);
+                    return;
+                }
+                sammeln(k);
+            }
+        });
+    };
+    sammeln(wurzel);
+
+    textKnoten.forEach(knoten => {
+        if (knoten.nodeType === 1) {
+            // Kursives: unveraendert, danach ist der Titelanfang vorbei
+            zustand.erstes = false;
+            zustand.anfang = satzAnfangNach((knoten.textContent || '').trim());
+            if (zustand.anfang === 'doppelpunkt') zustand.doppelpunkte += 1;
+            return;
+        }
+        const stuecke = knoten.textContent.split(/(\s+)/);
+        const woerter = stuecke.filter(s => s && !/^\s+$/.test(s));
+        const behalten = satzOrtsnamenBehalten(woerter, kontext);
+        let wortIndex = -1;
+        const neu = stuecke.map(stueck => {
+            if (!stueck || /^\s+$/.test(stueck)) return stueck;
+            wortIndex += 1;
+            const istErstes = zustand.erstes;
+            const anfang = zustand.anfang;
+            const ortsname = behalten[wortIndex];
+
+            // Bindestrich- und Schraegstrich-Verbindungen Teil fuer Teil;
+            // Teile nach einem Bindestrich werden klein
+            let teilNr = 0;
+            let ergebnis = stueck.split(/(-|\/|–)/).map(teil => {
+                if (teil === '-' || teil === '/' || teil === '–') return teil;
+                const nachBindestrich = teilNr++ > 0 && /[\p{L}]/u.test(teil);
+                const wortMitZiffer = /[\p{L}][-–]\d|\d[-–][\p{L}]/u.test(stueck);
+                return satzTeilUmwandeln(teil, { ...kontext, ortsname, nachBindestrich, wortMitZiffer });
+            }).join('');
+
+            if (istErstes) ergebnis = grossAnfang(ergebnis);
+            else if (anfang === 'satz') {
+                // Nach Punkt/Frage-/Ausrufezeichen: neuer Satz, gross
+                ergebnis = grossAnfang(ergebnis);
+            } else if (anfang === 'doppelpunkt') {
+                // Nach Doppelpunkt klein - ausser es folgt ein vollstaendiger Satz
+                if (doppelpunktSaetze[zustand.doppelpunkte - 1]) ergebnis = grossAnfang(ergebnis);
+            }
+
+            if (/[\p{L}]/u.test(stueck)) zustand.erstes = false;
+            if (!/^[(\["'«„“]+$/.test(stueck)) {
+                zustand.anfang = satzAnfangNach(stueck);
+                if (zustand.anfang === 'doppelpunkt') zustand.doppelpunkte += 1;
+            }
+            if (ergebnis !== stueck) zustand.geaendert += 1;
+            return ergebnis;
+        }).join('');
+        if (neu !== knoten.textContent) knoten.textContent = neu;
+    });
+    return zustand.geaendert;
+}
+
+// Reiner Text oder HTML -> Sentence case. Liefert { html, sprache, geaendert, warnung }
+function zuSentenceCase(html) {
+    const doc = new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html');
+    const ergebnis = satzschreibungFuerWurzel(doc.body);
+    return { ...ergebnis, html: doc.body.innerHTML };
+}
+
+function satzschreibungFuerWurzel(wurzel) {
+    const reinerText = satzTextBereinigen(wurzel.innerHTML);
+    const sprache = satzSpracheErkennen(reinerText).sprache;
+    const geschrien = istGeschrien(reinerText);
+    const befund = pruefeSatzschreibung(wurzel.innerHTML, {});
+    const titleCase = !befund.ok && (befund.art === 'titlecase' || befund.art === 'funktionswort');
+    const doppelpunktSaetze = reinerText.split(/[:;]/).slice(1)
+        .map(teil => istVollstaendigerSatz(teil.split(/[.?!](?=\s|$)/)[0] + (/^[^.!]*\?/.test(teil) ? '?' : ''), sprache));
+    const geaendert = satzschreibungAufKnoten(wurzel, { sprache, geschrien, titleCase, doppelpunktSaetze });
+    let warnung = '';
+    if (geschrien && sprache === 'de') warnung = 'Deutscher Titel war ganz gross geschrieben – Substantive bitte wieder gross schreiben.';
+    else if (sprache === 'de') warnung = 'Deutsch erkannt: nur Funktionswörter angepasst.';
+    else if (geaendert) warnung = 'Eigennamen (Personen, Institutionen, Projekte) bitte prüfen.';
+    return { sprache, geaendert, warnung };
+}
+
+// --- Knopf an den Titelfeldern ------------------------------------------------
+// Mehrere IDs je Feld: die Formulare der Institute heissen teils anders
+const CASE_FELDER = [
+    { ids: ['edit-titleinfo-title-text-format-value'], name: 'Article Title' },
+    { ids: ['edit-host-booktitle'], name: 'Book Title' },
+    // Bei Zeitschriftenaufsaetzen traegt dasselbe Feld den Journalnamen (Eigenname)
+    { ids: ['edit-host-titleinfo-title'], name: 'Title of the Conference Proceedings', nichtJournal: true },
+    { ids: ['edit-confinfo-confname', 'edit-conference-name'], name: 'Conference Name' },
+    { ids: ['edit-host-series-titleinfo-title', 'edit-series-titleinfo-title'], name: 'Series Title' }
+];
+
+function injectCaseChanger() {
+    if (/journals(%3A|:)/i.test(window.location.pathname)) return;   // Journal-Objekte: Eigennamen
+    CASE_FELDER.forEach(eintrag => {
+        const gefundeneId = eintrag.ids.find(id => document.getElementById(id));
+        if (!gefundeneId) return;
+        const spec = { ...eintrag, id: gefundeneId };
+        const feld = document.getElementById(spec.id);
+        if (!feld || feld.dataset.doraCaseChanger) return;
+        if (spec.nichtJournal && feldIstJournalname(feld)) return;
+        feld.dataset.doraCaseChanger = '1';
+
+        const leiste = createEl('span', 'dora-case-leiste');
+        leiste.style.cssText = 'display:inline-flex; gap:6px; align-items:center; margin:2px 0 2px 6px; font-size:11px; vertical-align:middle;';
+        const knopf = createEl('button', 'dora-helper-button', 'Aa → Sentence case');
+        knopf.type = 'button';
+        knopf.title = `${spec.name} in Sentence case umwandeln (nur der erste Buchstabe und Eigennamen gross)`;
+        knopf.style.cssText = 'padding:1px 6px; font-size:11px;';
+        const zurueck = createEl('a', '', '↶ Rückgängig');
+        zurueck.href = '#';
+        zurueck.style.display = 'none';
+        const meldung = createEl('span', '');
+        meldung.style.color = '#8a6d3b';
+        leiste.append(knopf, zurueck, meldung);
+
+        // Platz: beim CKEditor vor dem Editor (hinter dem Label), sonst hinter dem Feld
+        const cke = document.getElementById('cke_' + spec.id);
+        const label = document.querySelector(`label[for="${spec.id}"]`);
+        if (cke && label) label.insertAdjacentElement('beforeend', leiste);
+        else if (cke) cke.insertAdjacentElement('beforebegin', leiste);
+        else feld.insertAdjacentElement('afterend', leiste);
+
+        let vorher = null;
+        const editorBody = () => {
+            const c = document.getElementById('cke_' + spec.id);
+            const iframe = c && c.querySelector('iframe');
+            return iframe && iframe.contentDocument && iframe.contentDocument.body;
+        };
+
+        knopf.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const body = editorBody();
+            let ergebnis;
+            if (body) {
+                vorher = { html: body.innerHTML };
+                ergebnis = satzschreibungFuerWurzel(body);
+                body.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+                vorher = { wert: feld.value };
+                ergebnis = zuSentenceCase(feld.value);
+                // Einfache Textfelder: kein HTML zurueckschreiben, nur den Text
+                const doc = new DOMParser().parseFromString('<body>' + ergebnis.html + '</body>', 'text/html');
+                setzeFeldWert(feld, doc.body.textContent);
+            }
+            if (!ergebnis.geaendert) {
+                meldung.textContent = 'Bereits in Sentence case.';
+                zurueck.style.display = 'none';
+            } else {
+                meldung.textContent = `${ergebnis.geaendert} Wort/Wörter geändert. ${ergebnis.warnung}`;
+                zurueck.style.display = '';
+            }
+            if (typeof validateForm === 'function') validateForm();
+        });
+
+        zurueck.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!vorher) return;
+            const body = editorBody();
+            if (body && vorher.html !== undefined) {
+                body.innerHTML = vorher.html;
+                body.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (vorher.wert !== undefined) {
+                setzeFeldWert(feld, vorher.wert);
+            }
+            vorher = null;
+            zurueck.style.display = 'none';
+            meldung.textContent = 'Rückgängig gemacht.';
+            if (typeof validateForm === 'function') validateForm();
+        });
+    });
 }
 
 // Traegt das Feld einen Journalnamen? Entscheidend ist die Beschriftung im
@@ -2365,6 +2794,8 @@ function scanAndInject() {
     }
     injectTagButtons();
     injectBulkDataTool();
+    injectScopusEidImportButton();
+    injectCaseChanger();
     injectDoraAutocompletes();
     injectJournalReloadButton();
     injectFundingFormPanel();
@@ -4564,8 +4995,10 @@ function renderResultBox(data) {
             importBtn.disabled = true;
             importBtn.textContent = '⏳ Import läuft...';
             try {
-                await fillBookChapterMetadata(meta);
-                importBtn.textContent = '✅ Importiert!';
+                const ergebnis = await fillBookChapterMetadata(meta);
+                importBtn.textContent = `✅ Importiert (${ergebnis.quelle})`;
+                importBtn.title = ergebnis.hinweis || `Quelle: ${ergebnis.quelle}`;
+                if (ergebnis.hinweis) zeigeImportHinweis(btnContainer, ergebnis.hinweis);
                 setTimeout(() => {
                     importBtn.disabled = false;
                     importBtn.replaceChildren(); // Clear
@@ -4810,152 +5243,352 @@ async function addMissingRows(containerRef, requiredCount) {
     }
 }
 
+// --- Personen (Autoren/Editoren) in die Zeilen eines Fieldpanels schreiben ---
+// Fehlende Zeilen werden zuerst ueber den "Add"-Knopf angelegt. Autoren und
+// Editoren unterscheiden sich nur in Container und Feldnamen.
+const PERSONEN_FELDER = {
+    autoren: { container: '.form-item-authors', family: '[family]', given: '[given]' },
+    editoren: { container: '.form-item-host-editor', family: '[familyEditor]', given: '[givenEditor]' }
+};
+
+function setzeFeldWert(el, wert) {
+    if (!el) return;
+    el.value = wert || '';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function fuellePersonenZeilen(art, personen, optionen = {}) {
+    const spec = PERSONEN_FELDER[art];
+    if (!spec || !personen || personen.length === 0) return 0;
+    if (!document.querySelector(spec.container)) return 0;
+
+    await addMissingRows(spec.container, personen.length);
+
+    const container = document.querySelector(spec.container);
+    if (!container) return 0;
+    let panes = container.querySelectorAll('.islandora-form-fieldpanel-pane');
+    if (panes.length === 0) panes = container.querySelectorAll('table tbody tr:not(.tabledrag-hide)');
+
+    let gefuellt = 0;
+    personen.forEach((p, idx) => {
+        const pane = panes[idx];
+        if (!pane) return;
+        // Editorfelder heissen familyEditor/givenEditor; als Rueckfall die Autorennamen
+        const familyEl = pane.querySelector(`input[name$="${spec.family}"]`) || pane.querySelector('input[name$="[family]"]');
+        const givenEl = pane.querySelector(`input[name$="${spec.given}"]`) || pane.querySelector('input[name$="[given]"]');
+        setzeFeldWert(familyEl, p.family);
+        setzeFeldWert(givenEl, p.given);
+        if (familyEl || givenEl) gefuellt++;
+        // Der Affiliations-Knopf trifft nur mit dem Namen oft das falsche
+        // interne Autorenobjekt - deshalb nur auf ausdruecklichen Wunsch
+        if (optionen.affiliationKlick) {
+            const affilBtn = pane.querySelector('.lib4ri-author-fill');
+            if (affilBtn) affilBtn.click();
+        }
+    });
+    return gefuellt;
+}
+
+// --- Buchkapitel-Import -----------------------------------------------------
+// Hauptquelle ist Scopus (ueber die EID im Formular, sonst die DOI), weil
+// Crossref bei Buchkapiteln Buch- und Serientitel oft vertauscht oder
+// unvollstaendig liefert. Crossref fuellt nur noch Luecken; ohne Scopus-
+// Schluessel oder -Treffer bleibt Crossref allein (mit Serien-Heuristik).
+
+function scopusEidAusFormular() {
+    const kandidaten = ['edit-identifiers-scopuseid', 'edit-identifiers-scopus', 'edit-identifiers-scopusid', 'edit-identifiers-eid'];
+    let el = null;
+    for (const id of kandidaten) {
+        el = document.getElementById(id);
+        if (el) break;
+    }
+    if (!el) el = document.querySelector('input[name="identifiers[ScopusEID]"]');
+    if (!el) el = pdfFeldPerBeschriftung({ labels: ['Scopus EID', 'Scopus', 'Scopus ID', 'EID'] });
+    const wert = el ? (el.value || '').trim() : '';
+    const treffer = wert.match(/2-s2\.0-\d+|^\d{8,}$/);
+    return treffer ? treffer[0] : '';
+}
+
+function scopusBuchkapitelHolen(eid, doi) {
+    return new Promise(resolve => {
+        chrome.runtime.sendMessage({ action: 'scopusBuchkapitel', eid, doi }, (antwort) => {
+            if (chrome.runtime.lastError || !antwort) {
+                resolve({ fehler: (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'keine Antwort' });
+            } else if (!antwort.success) {
+                resolve({ fehler: antwort.error });
+            } else {
+                resolve({ daten: antwort.data });
+            }
+        });
+    });
+}
+
+// Crossref legt Buch- und Serientitel ungeordnet in container-title ab.
+// Erkennbar ist die Serie meist am Namen; sonst gilt die Reihenfolge, die
+// Crossref fuer book-chapter ueblicherweise nutzt: [Serie, Buch], wenn eine
+// ISSN da ist (die gehoert zur Serie), sonst [Buch, Serie].
+const SERIEN_MUSTER = /\b(series|lecture notes|notes in|studies in|methods in|progress in|topics in|reihe|schriftenreihe|book series)\b/i;
+
+function crossrefBuchUndSerie(meta) {
+    const titel = (meta['container-title'] || []).map(t => (t || '').trim()).filter(Boolean);
+    if (titel.length === 0) return { buch: '', serie: '' };
+    if (titel.length === 1) return { buch: titel[0], serie: '' };
+    const serienIdx = titel.findIndex(t => SERIEN_MUSTER.test(t));
+    if (serienIdx !== -1) {
+        const buch = titel.find((t, i) => i !== serienIdx) || '';
+        return { buch, serie: titel[serienIdx] };
+    }
+    if (meta.ISSN && meta.ISSN.length) return { buch: titel[1], serie: titel[0], unsicher: true };
+    return { buch: titel[0], serie: titel[1], unsicher: true };
+}
+
+// Fehlen die Editoren, beim Buch-Datensatz (Crossref ueber ISBN) nachsehen.
+// Ergaenzt daten.editoren und daten.editorQuelle direkt.
+function buchEditorenHolen(isbns, doi) {
+    return new Promise(resolve => {
+        chrome.runtime.sendMessage({ action: 'buchEditoren', isbns, doi }, (antwort) => {
+            if (chrome.runtime.lastError || !antwort || !antwort.success) resolve({ editoren: [], quelle: '' });
+            else resolve(antwort.data);
+        });
+    });
+}
+
+// Ergaenzt fehlende Editoren und einen fehlenden Buchtitel aus dem Crossref-
+// Buch-Datensatz. Scopus nennt bei Buchreihen oft nur die Serie (ohne
+// issuetitle, z.B. in der Sicht META_ABS) - dann kommt der Buchtitel von hier.
+async function ergaenzeBuchEditoren(daten, doi) {
+    const hatEditoren = daten.editoren && daten.editoren.length > 0;
+    if (hatEditoren && !daten.editorQuelle) {
+        daten.editorQuelle = daten.quelle && daten.quelle.startsWith('Scopus') && !(daten.ergaenzt || []).includes('editoren') ? 'Scopus' : 'Crossref (Kapitel)';
+    }
+    if (hatEditoren && daten.buchTitel) return;
+
+    const isbns = [...(daten.isbns || []), daten.isbn].filter(Boolean);
+    const treffer = await buchEditorenHolen(isbns, doi || daten.doi || '');
+
+    if (!hatEditoren) {
+        daten.editoren = treffer.editoren || [];
+        daten.editorQuelle = treffer.quelle || '';
+    }
+    const gleich = (x, y) => (x || '').trim().toLowerCase() === (y || '').trim().toLowerCase();
+    if (!daten.buchTitel && treffer.buchTitel && !gleich(treffer.buchTitel, daten.serienTitel)) {
+        daten.buchTitel = treffer.buchTitel;
+        daten.buchTitelQuelle = 'Crossref (Buch ' + treffer.buchDoi + ')';
+    }
+}
+
+function crossrefAlsBuchkapitel(meta) {
+    const { buch, serie, unsicher } = crossrefBuchUndSerie(meta || {});
+    const seiten = (meta.page || '').split('-');
+    const jahr = meta.published && meta.published['date-parts'] ? meta.published['date-parts'][0][0] : '';
+    const abstract = meta.abstract
+        ? meta.abstract.replace(/<jats:p>/g, '').replace(/<\/jats:p>/g, '\n\n').replace(/<[^>]+>/g, '').trim()
+        : '';
+    return {
+        quelle: 'Crossref',
+        kapitelTitel: meta.title && meta.title[0] ? meta.title[0] : '',
+        buchTitel: buch,
+        serienTitel: serie,
+        serienUnsicher: !!unsicher,
+        serienBand: '',
+        band: meta.volume || '',
+        serienIssn: serie && meta.ISSN && meta.ISSN.length ? meta.ISSN[0] : '',
+        ersteSeite: seiten[0] || '',
+        letzteSeite: seiten[1] || '',
+        isbn: meta.ISBN && meta.ISBN.length ? meta.ISBN[0] : '',
+        verlag: meta.publisher || '',
+        ort: meta['publisher-location'] || '',
+        jahr: jahr ? String(jahr) : '',
+        autoren: (meta.author || []).map(a => ({ family: a.family || a.name || '', given: a.given || '' })).filter(a => a.family),
+        editoren: (meta.editor || []).map(a => ({ family: a.family || a.name || '', given: a.given || '' })).filter(a => a.family),
+        abstract
+    };
+}
+
+// Scopus zuerst, leere Felder aus Crossref. Buch-/Serientitel werden nie
+// gemischt: kennt Scopus die Quelle, gilt seine Zuordnung allein.
+function buchkapitelZusammenfuehren(scopus, crossref) {
+    if (!scopus) return crossref;
+    const ergebnis = { ...crossref, ...scopus, quelle: 'Scopus' };
+    const ergaenzt = [];
+    for (const feld of ['kapitelTitel', 'ersteSeite', 'letzteSeite', 'isbn', 'verlag', 'ort', 'jahr', 'abstract']) {
+        if (!scopus[feld] && crossref[feld]) { ergebnis[feld] = crossref[feld]; ergaenzt.push(feld); }
+    }
+    if (!scopus.buchTitel && !scopus.serienTitel) {
+        ergebnis.buchTitel = crossref.buchTitel;
+        ergebnis.serienTitel = crossref.serienTitel;
+        ergebnis.serienUnsicher = crossref.serienUnsicher;
+        ergaenzt.push('buchTitel');
+    } else {
+        ergebnis.serienUnsicher = false;
+        if (!scopus.buchTitel) {
+            const serie = (scopus.serienTitel || '').trim().toLowerCase();
+            const kandidat = [crossref.buchTitel, crossref.serienTitel].find(t => t && t.trim().toLowerCase() !== serie);
+            if (kandidat) { ergebnis.buchTitel = kandidat; ergaenzt.push('buchTitel'); }
+        }
+    }
+    if (!scopus.autoren || scopus.autoren.length === 0) { ergebnis.autoren = crossref.autoren; ergaenzt.push('autoren'); }
+    if (!scopus.editoren || scopus.editoren.length === 0) {
+        ergebnis.editoren = crossref.editoren;
+        if (crossref.editoren.length) ergaenzt.push('editoren');
+    }
+    if (ergaenzt.length) ergebnis.quelle = 'Scopus + Crossref';
+    ergebnis.ergaenzt = ergaenzt;
+    return ergebnis;
+}
+
+function zeigeImportHinweis(ziel, text) {
+    let el = document.getElementById('dora-import-hinweis');
+    if (!el) {
+        el = createEl('div', '');
+        el.id = 'dora-import-hinweis';
+        el.style.cssText = 'font-size:11px; color:#8a6d3b; background:#fcf8e3; border:1px solid #faebcc; border-radius:3px; padding:4px 6px;';
+        const knopf = document.getElementById('dora-import-book-chapter');
+        if (knopf) knopf.insertAdjacentElement('afterend', el); else ziel.appendChild(el);
+    }
+    el.textContent = '⚠️ ' + text;
+}
+
 async function fillBookChapterMetadata(meta) {
     if (!meta) throw new Error("Keine Metadaten verfügbar.");
 
-    // 7. Authors - Add rows first
-    if (meta.author && meta.author.length > 0) {
-        await addMissingRows('.form-item-authors', meta.author.length);
-    }
+    const eid = scopusEidAusFormular();
+    const scopusAntwort = await scopusBuchkapitelHolen(eid, meta.DOI || '');
+    if (scopusAntwort.fehler) console.warn('DORA Helper: Scopus-Buchkapitel nicht verfügbar:', scopusAntwort.fehler);
+    const daten = buchkapitelZusammenfuehren(scopusAntwort.daten || null, crossrefAlsBuchkapitel(meta));
+    await ergaenzeBuchEditoren(daten, meta.DOI || '');
+    console.log('DORA Helper: Buchkapitel-Import', { eid, quelle: daten.quelle, daten });
 
-    // 8. Editors - Add rows first (if editors exist in metadata)
-    if (meta.editor && meta.editor.length > 0) {
-        await addMissingRows('.form-item-host-editor', meta.editor.length);
-    }
+    await trageBuchkapitelEin(daten);
 
-    // 1. Article Title (Chapter Title)
-    const titleEl = document.getElementById('edit-titleinfo-title-text-format-value'); // CKEditor field
-    if (titleEl && meta.title && meta.title[0]) {
-        // Check if CKEditor is active
+    let hinweis = '';
+    if (scopusAntwort.fehler) hinweis = `Scopus nicht verfügbar (${scopusAntwort.fehler}) – nur Crossref verwendet.`;
+    if (daten.serienUnsicher) hinweis += (hinweis ? ' ' : '') + 'Buch- und Serientitel aus Crossref nicht sicher zuordenbar – bitte prüfen.';
+    if (daten.buchTitel === '' && daten.serienTitel) hinweis += (hinweis ? ' ' : '') + 'Scopus nennt nur den Serientitel; Buchtitel bitte ergänzen.';
+    if (!daten.editoren.length) hinweis += (hinweis ? ' ' : '') + 'Keine Editoren gefunden (weder Scopus noch Crossref) – bitte von der Verlagsseite ergänzen.';
+
+    return { quelle: daten.quelle + (daten.editorQuelle ? `; Editoren: ${daten.editorQuelle}` : ''), hinweis };
+}
+
+// Schreibt ein zusammengefuehrtes Buchkapitel (Scopus/Crossref) ins Formular
+async function trageBuchkapitelEin(daten) {
+    // Personen zuerst (legt per AJAX Zeilen an)
+    await fuellePersonenZeilen('autoren', daten.autoren);
+    await fuellePersonenZeilen('editoren', daten.editoren, { affiliationKlick: true });
+
+    // 1. Kapiteltitel (CKEditor)
+    const titleEl = document.getElementById('edit-titleinfo-title-text-format-value');
+    if (titleEl && daten.kapitelTitel) {
         const cke = document.getElementById('cke_edit-titleinfo-title-text-format-value');
         if (cke) {
             const iframe = cke.querySelector('iframe');
             if (iframe && iframe.contentDocument && iframe.contentDocument.body) {
-                iframe.contentDocument.body.textContent = meta.title[0];
+                iframe.contentDocument.body.textContent = daten.kapitelTitel;
             }
         } else {
-            titleEl.value = meta.title[0];
+            setzeFeldWert(titleEl, daten.kapitelTitel);
         }
     }
 
-    // 2. Host Title (Book Title or Proceedings Title)
-    const hostTitleEl = document.getElementById('edit-host-booktitle') || document.getElementById('edit-host-titleinfo-title');
-    if (hostTitleEl && meta['container-title'] && meta['container-title'][0]) {
-        hostTitleEl.value = meta['container-title'][0];
-    }
+    // 2. Buch-/Proceedings-Titel und Serie
+    const setze = (schluessel, wert) => { if (wert) setzeFeldWert(pdfFeldElement(schluessel), wert); };
+    setze('container_title', daten.buchTitel);
+    setze('series_title', daten.serienTitel);
+    setze('series_volume', daten.serienBand);
+    setze('series_issn', daten.serienIssn);
+    setze('volume', daten.band);
 
-    // 3. Pages (Start & End)
-    if (meta.page) {
-        const parts = meta.page.split('-');
-        const startEl = document.getElementById('edit-host-part-pages-start'); // Corrected ID from HTML
-        const endEl = document.getElementById('edit-host-part-pages-end');     // Corrected ID from HTML
+    // 3. Seiten
+    if (daten.ersteSeite) setzeFeldWert(pdfSeitenElement('start'), daten.ersteSeite);
+    if (daten.letzteSeite) setzeFeldWert(pdfSeitenElement('end'), daten.letzteSeite);
 
-        if (startEl && parts[0]) startEl.value = parts[0];
-        if (endEl && parts[1]) endEl.value = parts[1];
-    }
+    // 4.-6. Jahr, Verlag, Ort, ISBN
+    setze('year', daten.jahr);
+    setze('publisher', daten.verlag);
+    setze('publication_place', daten.ort);
+    setze('isbn', daten.isbn);
 
-    // 4. Publication Year
-    if (meta.published && meta.published['date-parts']) {
-        const year = meta.published['date-parts'][0][0];
-        const dateEl = document.getElementById('edit-origininfodate-0-dateissued'); // Corrected ID from HTML
-        if (dateEl) dateEl.value = year;
-    }
+    // 7. Abstract
+    if (daten.abstract) setzeAbstractImFormular(daten.abstract);
+}
 
-    // 5. Publisher
-    if (meta.publisher) {
-        const pubEl = document.getElementById('edit-host-origininfo1-0-publisher'); // Corrected ID from HTML
-        if (pubEl) pubEl.value = meta.publisher;
-    }
+// --- Import-Knopf direkt am Feld "Scopus EID" --------------------------------
+// Funktioniert ohne DOI: holt den Datensatz allein ueber die EID aus Scopus.
+// Ist das DOI-Feld leer und kennt Scopus eine DOI, wird sie eingetragen -
+// danach springt der Helper mit der DOI-Box wie gewohnt an.
+function scopusEidFeld() {
+    return document.getElementById('edit-identifiers-scopuseid')
+        || document.querySelector('input[name="identifiers[ScopusEID]"]');
+}
 
-    // 6. ISBN
-    if (meta.ISBN && meta.ISBN.length > 0) {
-        const isbnEl = document.getElementById('edit-identifiers-isbn');
-        if (isbnEl) isbnEl.value = meta.ISBN[0];
-    }
+function injectScopusEidImportButton() {
+    const feld = scopusEidFeld();
+    if (!feld || document.getElementById('dora-scopus-eid-import')) return;
+    // Nur bei Publikationsarten mit Host-Buch (wie der Import-Knopf in der
+    // DOI-Box) - bei Artikeln waere das Host-Titel-Feld die Zeitschrift
+    const pubTypeEl = document.getElementById('edit-publication-type');
+    const pubTypeVal = pubTypeEl ? pubTypeEl.value.toLowerCase() : '';
+    if (!/book chapter|proceedings paper|conference item/.test(pubTypeVal)) return;
 
-    // 7. Authors - Fill data
-    if (meta.author && meta.author.length > 0) {
-        const authorContainer = document.querySelector('.form-item-authors');
-        if (authorContainer) {
-            let authorPanes = authorContainer.querySelectorAll('.islandora-form-fieldpanel-pane');
-            if (authorPanes.length === 0) authorPanes = authorContainer.querySelectorAll('table tbody tr:not(.tabledrag-hide)');
+    const knopf = createEl('button', 'dora-helper-button');
+    knopf.id = 'dora-scopus-eid-import';
+    knopf.type = 'button';
+    knopf.style.cssText = 'margin-left:6px; padding:2px 8px; font-size:0.85em;';
+    const standardText = '📚 Aus Scopus importieren';
+    knopf.textContent = standardText;
+    knopf.title = 'Importiert Titel, Buch-/Serientitel, Seiten, Jahr, Verlag, ISBN, Autoren, Editoren und Abstract aus Scopus (nur über die EID, ohne DOI)';
+    feld.insertAdjacentElement('afterend', knopf);
 
-            meta.author.forEach((auth, idx) => {
-                if (authorPanes[idx]) {
-                    const pane = authorPanes[idx];
-                    const familyEl = pane.querySelector('input[name$="[family]"]');
-                    const givenEl = pane.querySelector('input[name$="[given]"]');
+    const meldung = createEl('div', '');
+    meldung.id = 'dora-scopus-eid-meldung';
+    meldung.style.cssText = 'font-size:11px; margin-top:3px; display:none;';
+    knopf.insertAdjacentElement('afterend', meldung);
+    const zeige = (text, art) => {
+        meldung.textContent = text;
+        meldung.style.color = art === 'fehler' ? '#a94442' : (art === 'warnung' ? '#8a6d3b' : '#3c763d');
+        meldung.style.display = text ? 'block' : 'none';
+    };
 
-                    if (familyEl) {
-                        familyEl.value = auth.family || '';
-                        familyEl.dispatchEvent(new Event('input', { bubbles: true }));
-                        familyEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                    if (givenEl) {
-                        givenEl.value = auth.given || '';
-                        givenEl.dispatchEvent(new Event('input', { bubbles: true }));
-                        givenEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                    // Trigger PSI Affiliation button removed because it is unreliable with just the name
-                    // and often selects the wrong internal author object.
-                }
-            });
+    knopf.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const eid = scopusEidAusFormular();
+        if (!eid) { zeige('Keine gültige Scopus EID im Feld (z.B. 2-s2.0-85100000000).', 'fehler'); return; }
+
+        knopf.disabled = true;
+        knopf.textContent = '⏳ Import läuft …';
+        zeige('', '');
+        try {
+            const antwort = await scopusBuchkapitelHolen(eid, '');
+            if (antwort.fehler) throw new Error(antwort.fehler);
+            const daten = { ...antwort.daten, serienUnsicher: false };
+            await ergaenzeBuchEditoren(daten, '');
+            console.log('DORA Helper: Buchkapitel-Import über EID', { eid, daten });
+            await trageBuchkapitelEin(daten);
+
+            const hinweise = [];
+            if (!daten.buchTitel && daten.serienTitel) hinweise.push('Scopus nennt nur den Serientitel; Buchtitel bitte ergänzen.');
+            else if (daten.buchTitelQuelle) hinweise.push(`Buchtitel aus ${daten.buchTitelQuelle}.`);
+            if (!daten.editoren || daten.editoren.length === 0) hinweise.push('Keine Editoren gefunden (weder Scopus noch Crossref) – bitte von der Verlagsseite ergänzen.');
+            else if (daten.editorQuelle && daten.editorQuelle !== 'Scopus') hinweise.push(`Editoren aus ${daten.editorQuelle}.`);
+            if (daten.sicht && daten.sicht !== 'FULL') hinweise.push('Scopus-Vollansicht nicht freigeschaltet (nur META_ABS).');
+
+            const doiFeld = document.getElementById('edit-identifiers-doi');
+            if (doiFeld && !doiFeld.value.trim() && daten.doi) {
+                setzeFeldWert(doiFeld, daten.doi);
+                hinweise.push(`DOI ${daten.doi} eingetragen.`);
+            }
+
+            knopf.textContent = '✅ Importiert (Scopus)';
+            zeige(hinweise.join(' '), hinweise.some(h => /bitte|keine|nicht/i.test(h)) ? 'warnung' : 'ok');
+        } catch (err) {
+            knopf.textContent = standardText;
+            zeige('Scopus-Import fehlgeschlagen: ' + err.message, 'fehler');
+        } finally {
+            knopf.disabled = false;
+            setTimeout(() => { if (!knopf.disabled) knopf.textContent = standardText; }, 2500);
         }
-    }
-
-    // 8. Editors - Fill data
-    if (meta.editor && meta.editor.length > 0) {
-        const editorContainer = document.querySelector('.form-item-host-editor');
-        if (editorContainer) {
-            let editorPanes = editorContainer.querySelectorAll('.islandora-form-fieldpanel-pane');
-            if (editorPanes.length === 0) editorPanes = editorContainer.querySelectorAll('table tbody tr:not(.tabledrag-hide)');
-
-            meta.editor.forEach((ed, idx) => {
-                if (editorPanes[idx]) {
-                    const pane = editorPanes[idx];
-                    // Note: Editor fields often have slightly different names, e.g. familyEditor vs family
-                    // Based on your HTML: name="host[editor][0][familyEditor]"
-                    const familyEl = pane.querySelector('input[name$="[familyEditor]"]');
-                    const givenEl = pane.querySelector('input[name$="[givenEditor]"]');
-
-                    if (familyEl) {
-                        familyEl.value = ed.family || '';
-                        familyEl.dispatchEvent(new Event('input', { bubbles: true }));
-                        familyEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-                    if (givenEl) {
-                        givenEl.value = ed.given || '';
-                        givenEl.dispatchEvent(new Event('input', { bubbles: true }));
-                        givenEl.dispatchEvent(new Event('change', { bubbles: true }));
-                    }
-
-                    // Trigger PSI Affiliation button if available
-                    const affilBtn = pane.querySelector('.lib4ri-author-fill');
-                    if (affilBtn) {
-                        affilBtn.click();
-                    }
-                }
-            });
-        }
-    }
-
-    // 9. Series Title
-    const seriesTitleEl = document.getElementById('edit-host-series-titleinfo-title');
-    if (seriesTitleEl && meta['container-title'] && meta['container-title'].length > 1) {
-        // Assume the second one is the series title if available
-        seriesTitleEl.value = meta['container-title'][1];
-    }
-
-    // 10. Abstract
-    if (meta.abstract) {
-        // Crossref abstract is often XML/HTML (e.g. <jats:p>...</jats:p>)
-        // We should strip tags or clean it up if necessary, but CKEditor might handle it.
-        // Let's try to strip basic JATS tags if present.
-        const bereinigt = meta.abstract.replace(/<jats:p>/g, '').replace(/<\/jats:p>/g, '\n\n').replace(/<[^>]+>/g, '');
-        setzeAbstractImFormular(bereinigt);
-    }
-
-    // Success is handled by the caller (button UI update)
+    });
 }
 
 function insertHybridTag() {
@@ -5368,6 +6001,29 @@ function injectBulkDataTool() {
         </div>
     `;
 
+    // Editors Section (nur wenn das Formular Editorfelder hat, z.B. Buchkapitel)
+    const hatEditoren = !!document.querySelector('.form-item-host-editor');
+    const editorSec = document.createElement('div');
+    editorSec.style.cssText = 'margin-bottom: 20px;';
+    editorSec.innerHTML = `
+        <div style="font-weight: bold; margin-bottom: 5px;">✍️ Editoren Bulk-Input</div>
+        <div style="display: flex; gap: 10px; margin-bottom: 5px; align-items: center;">
+            <label style="font-size: 11px;">Trennen durch:</label>
+            <select id="dora-bulk-editor-sep" style="font-size: 11px; padding: 2px;">
+                <option value="auto">Automatisch (Erraten)</option>
+                <option value=";">Semikolon (;)</option>
+                <option value=",">Komma (,)</option>
+                <option value="\\n">Zeilenumbruch (Enter)</option>
+                <option value="and">And / &</option>
+            </select>
+        </div>
+        <textarea id="dora-bulk-editor-text" placeholder="Beispiel: Müller, Thomas; Meier, Beat (Eds.)" style="width: 100%; height: 60px; margin-bottom: 5px; padding: 5px; box-sizing: border-box;"></textarea>
+        <div>
+            <button id="dora-bulk-editor-btn" type="button" class="form-submit" style="padding: 4px 10px; background: #28a745; border-color: #28a745; color: white;">Editoren einfügen</button>
+            <span id="dora-bulk-editor-status" style="margin-left: 10px; color: green; font-weight: bold;"></span>
+        </div>
+    `;
+
     // Keywords Section
     const keywordSec = document.createElement('div');
     keywordSec.innerHTML = `
@@ -5390,6 +6046,7 @@ function injectBulkDataTool() {
     `;
 
     body.appendChild(authorSec);
+    if (hatEditoren) body.appendChild(editorSec);
     body.appendChild(keywordSec);
     container.appendChild(header);
     container.appendChild(body);
@@ -5417,6 +6074,27 @@ function injectBulkDataTool() {
         setTimeout(() => status.textContent = "", 3000);
     });
 
+    if (hatEditoren) document.getElementById('dora-bulk-editor-btn').addEventListener('click', async (e) => {
+        e.preventDefault();
+        const text = document.getElementById('dora-bulk-editor-text').value.trim();
+        const sep = document.getElementById('dora-bulk-editor-sep').value;
+        if (!text) return;
+
+        const btn = document.getElementById('dora-bulk-editor-btn');
+        const oldText = btn.textContent;
+        btn.textContent = "Verarbeite...";
+        btn.disabled = true;
+
+        const anzahl = await processBulkEditors(text, sep);
+
+        btn.textContent = oldText;
+        btn.disabled = false;
+        const status = document.getElementById('dora-bulk-editor-status');
+        status.textContent = anzahl ? `${anzahl} eingefügt` : "Keine Editorfelder gefunden";
+        document.getElementById('dora-bulk-editor-text').value = '';
+        setTimeout(() => status.textContent = "", 3000);
+    });
+
     document.getElementById('dora-bulk-keyword-btn').addEventListener('click', async (e) => {
         e.preventDefault();
         const text = document.getElementById('dora-bulk-keyword-text').value.trim();
@@ -5439,7 +6117,8 @@ function injectBulkDataTool() {
     });
 }
 
-async function processBulkAuthors(text, separatorMode) {
+// Namensliste zerlegen ("Mueller, Thomas; John Doe ...") - fuer Autoren und Editoren
+function parseNamensliste(text, separatorMode) {
     let sep = separatorMode;
     if (sep === 'auto') {
         const counts = {
@@ -5494,37 +6173,19 @@ async function processBulkAuthors(text, separatorMode) {
         parsedAuthors.push({ family, given });
     });
 
-    if (parsedAuthors.length === 0) return;
+    return parsedAuthors;
+}
 
-    await addMissingRows('.form-item-authors', parsedAuthors.length);
+async function processBulkAuthors(text, separatorMode) {
+    // Den Affiliations-Knopf bewusst nicht ausloesen: nur mit dem Namen
+    // trifft er oft das falsche interne Autorenobjekt.
+    return fuellePersonenZeilen('autoren', parseNamensliste(text, separatorMode));
+}
 
-    const authorContainer = document.querySelector('.form-item-authors');
-    if (!authorContainer) return;
-
-    let authorPanes = authorContainer.querySelectorAll('.islandora-form-fieldpanel-pane');
-    if (authorPanes.length === 0) authorPanes = authorContainer.querySelectorAll('table tbody tr:not(.tabledrag-hide)');
-
-    parsedAuthors.forEach((auth, idx) => {
-        if (authorPanes[idx]) {
-            const pane = authorPanes[idx];
-            const familyEl = pane.querySelector('input[name$="[family]"]');
-            const givenEl = pane.querySelector('input[name$="[given]"]');
-
-            if (familyEl) {
-                familyEl.value = auth.family;
-                familyEl.dispatchEvent(new Event('input', { bubbles: true }));
-                familyEl.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            if (givenEl) {
-                givenEl.value = auth.given;
-                givenEl.dispatchEvent(new Event('input', { bubbles: true }));
-                givenEl.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-
-            // Note: We intentionally skip triggering the .lib4ri-author-fill button 
-            // to avoid false-positive matches on the internal author object.
-        }
-    });
+async function processBulkEditors(text, separatorMode) {
+    // Optionale Herausgeber-Zusaetze wie "(Eds.)", "(ed.)", "Hrsg." entfernen
+    const bereinigt = text.replace(/\(\s*(eds?|hrsg|editors?)\.?\s*\)|\b(eds?|hrsg)\.(?=\s|$)/gi, '');
+    return fuellePersonenZeilen('editoren', parseNamensliste(bereinigt, separatorMode));
 }
 
 async function processBulkKeywords(text, separatorMode) {
