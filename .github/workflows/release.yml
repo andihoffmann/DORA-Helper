@@ -55,23 +55,40 @@ jobs:
           exit 1
 
       # Signieren (Ohne --id Flag, liest aus manifest.json)
-      # Zusätzlich bis zu drei Versuche, falls AMO kurzzeitig wegbricht.
+      # Bis zu drei Versuche, falls AMO kurzzeitig wegbricht. Fehler, die sich
+      # durch Warten nicht beheben (Vereinbarung nicht bestätigt, falsche
+      # Schlüssel, Version schon vorhanden), brechen sofort mit Grund ab.
       - name: Sign Extension
         run: |
           set +e
+          set -o pipefail
           for versuch in 1 2 3; do
             echo "::group::Signier-Versuch $versuch von 3"
             npx web-ext sign \
               --api-key="${{ secrets.AMO_JWT_ISSUER }}" \
               --api-secret="${{ secrets.AMO_JWT_SECRET }}" \
               --channel=unlisted \
-              --timeout=600000
+              --timeout=600000 2>&1 | tee /tmp/sign.log
             status=$?
             echo "::endgroup::"
 
             if [ $status -eq 0 ]; then
               echo "Signieren erfolgreich."
               exit 0
+            fi
+
+            if grep -q "Distribution Agreement" /tmp/sign.log; then
+              echo "::error::AMO lehnt den Upload ab: Die Firefox Add-on Distribution Agreement ist nicht bestätigt. Mit dem Konto der API-Schlüssel auf https://addons.mozilla.org/en-US/developers/addon/api/key/ bestätigen, dann 'Re-run jobs'. Die Versionsnummer muss nicht erhöht werden."
+              exit 1
+            fi
+            if grep -qiE "Version .* already exists|already been uploaded|Duplicate add-on version" /tmp/sign.log; then
+              echo "::error::AMO kennt diese Versionsnummer schon. Versionsnummer erhöhen und neu releasen."
+              exit 1
+            fi
+            if grep -qE "Unauthorized|Invalid JWT|Forbidden" /tmp/sign.log; then
+              echo "::error::AMO verweigert den Zugriff (Forbidden/Unauthorized). API-Schlüssel (Secrets AMO_JWT_ISSUER/AMO_JWT_SECRET) und AMO-Konto prüfen. Meldung:"
+              grep -E "detail|Forbidden|Unauthorized" /tmp/sign.log | head -5
+              exit 1
             fi
 
             if [ $versuch -lt 3 ]; then

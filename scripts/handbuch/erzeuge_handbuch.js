@@ -62,6 +62,32 @@ const FELD_THEMEN = {
 // gueltigen Seite ("Keywords_neu", "Volume_in Abklärung", "Kopie von ...").
 const ENTWURF_RE = /(_neu|_besprochen|_alt|_old|_kopie|_v\d+|_in Abkl|^Kopie von )/i;
 
+// Personenbezuege neutralisieren: handbuch.json liegt in der oeffentlichen
+// XPI und im GitHub-Repo. Namen und persoenliche Mailadressen von
+// Mitarbeitenden werden durch neutrale Angaben ersetzt; Funktionsadressen
+// (contact@doi.org) bleiben. Interne Pfade und Links bleiben bewusst stehen -
+// sie sind nur intern erreichbar (Entscheidung Andre, 2026-12-01).
+const NEUTRALISIERUNG = [
+    // "mit Michael Probst Kontakt aufzunehmen ([michael.probst@psi.ch](mailto:...), ändert Daten in SAP)"
+    [/mit Michael Probst Kontakt aufzunehmen \((?:\[[^\]]*\]\([^)]*\)|[^,)]*),\s*ändert Daten in SAP\)/g,
+        'mit der zuständigen Stelle beim PSI Kontakt aufzunehmen (pflegt die Daten in SAP)'],
+    [/Michael Probst/g, 'die zuständige Stelle beim PSI'],
+    [/gemäss Mail von Beat Aschwanden vom (\w+ \d{4})/g, 'gemäss Auskunft vom $1'],
+    [/Beat Aschwanden/g, 'Kontaktperson'],
+    [/\s*\(vmv\)/g, ''],
+    // Vornamen aus dem Team (der Pfad ...\Author_Data\Jochen\... bleibt als Pfad stehen)
+    [/oder Jochen fragen/g, 'oder im Team nachfragen'],
+    [/damit Laura und Jochen diese noch anschauen können/g, 'damit das Team sie noch anschauen kann'],
+    [/melden wir das Dimitris \(mit Laura im CC\)/g, 'melden wir das der zuständigen Person'],
+    [/Daniela schickt uns/g, 'Die zuständige Ansprechperson schickt uns'],
+    // Uebrige persoenliche Adressen vorname.nachname@... (Funktionsadressen bleiben)
+    [/\[?([a-z]+\.[a-z-]+@(?:psi|eawag|empa|wsl|lib4ri)\.ch)\]?(?:\(mailto:[^)]*\))?/gi, '[Adresse entfernt]']
+];
+
+function neutralisiere(text) {
+    return NEUTRALISIERUNG.reduce((t, [muster, ersatz]) => t.replace(muster, ersatz), text);
+}
+
 function grundthema(titel) {
     return titel
         .replace(/^Kopie von\s+/i, '')
@@ -78,7 +104,7 @@ function leseSeiten(quelle) {
             const kopfText = kopf ? kopf[1] : '';
             const titel = ((/title:\s*'?(.+?)'?\s*$/m.exec(kopfText) || [])[1] || '').trim();
             const seitenId = (/page_id:\s*(\d+)/.exec(kopfText) || [])[1] || '';
-            const text = roh.replace(/^---[\s\S]*?---\r?\n/, '').trim();
+            const text = neutralisiere(roh.replace(/^---[\s\S]*?---\r?\n/, '').trim());
             return {
                 datei, titel, seitenId: Number(seitenId) || 0, text,
                 thema: grundthema(titel),
@@ -207,4 +233,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { baueAuszug, regelnAusText, grundthema };
+module.exports = { baueAuszug, regelnAusText, grundthema, neutralisiere };
