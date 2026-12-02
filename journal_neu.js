@@ -200,6 +200,60 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
 
         const JOURNAL_FORM_URL = '/islandora/object/journals%3Acollection/manage/overview/ingest';
 
+        // --- Uebergabe neu angelegter Journals an den Artikel-Tab --------------
+        // Ein neues Journal-Objekt erscheint erst nach der Solr-Indexierung im
+        // Lookup des Artikelformulars, oft erst Minuten spaeter. Darum meldet der
+        // Journal-Tab das neue Objekt (PID + gespeicherte Werte) ueber
+        // chrome.storage zurueck, und der Artikel-Tab traegt die Werte direkt ein -
+        // genau die Felder, die der Lookup sonst fuellt. Faellt die PID-Erkennung
+        // aus, sucht der Artikel-Tab in Solr nach, bis das Objekt indexiert ist.
+        const ANLAGE_PRAEFIX = 'doraJournalAnlage_';
+        const SITZUNG_ANLAGE = 'doraJournalAnlage';
+        const ANLAGE_GUELTIG = 60 * 60 * 1000;
+
+        function anlageLesen(token) {
+            return new Promise(r => chrome.storage.local.get(ANLAGE_PRAEFIX + token, x => r((x || {})[ANLAGE_PRAEFIX + token] || null)));
+        }
+        async function anlageSetzen(token, daten) {
+            const bisher = await anlageLesen(token);
+            return new Promise(r => chrome.storage.local.set({ [ANLAGE_PRAEFIX + token]: { ...(bisher || {}), ...daten } }, r));
+        }
+        // Alte Eintraege wegraeumen (aufgegebene Anlagen)
+        function anlagenAufraeumen() {
+            chrome.storage.local.get(null, alles => {
+                const weg = Object.keys(alles || {}).filter(k => k.startsWith(ANLAGE_PRAEFIX)
+                    && !(alles[k] && Date.now() - (alles[k].erstellt || alles[k].zeit || 0) < ANLAGE_GUELTIG));
+                if (weg.length) chrome.storage.local.remove(weg);
+            });
+        }
+
+        // Journal-Tab nach dem Speichern: Objektseite journals:NNN -> PID melden.
+        // Nur wenn der Seitentitel zum gespeicherten Titel passt, damit eine
+        // zufaellig geoeffnete andere Journalseite nichts Falsches meldet.
+        async function neuesJournalMelden() {
+            if (window.top !== window) return;
+            const m = /\/islandora\/object\/journals(?:%3A|:)(\d+)/i.exec(window.location.pathname);
+            if (!m) return;
+            let token = null;
+            try { token = sessionStorage.getItem(SITZUNG_ANLAGE); } catch (e) { return; }
+            if (!token) return;
+            const anlage = await anlageLesen(token);
+            if (!anlage || anlage.status !== 'gespeichert' || Date.now() - anlage.zeit > ANLAGE_GUELTIG) return;
+
+            const seite = [document.title, ...Array.from(document.querySelectorAll('h1')).map(h => h.textContent)].join(' ');
+            const titel = journalTitelVergleich(anlage.werte && anlage.werte.titel);
+            if (!titel || !journalTitelVergleich(seite).includes(titel)) return;
+
+            const pid = 'journals:' + m[1];
+            await anlageSetzen(token, { status: 'angelegt', pid, zeit: Date.now() });
+            try { sessionStorage.removeItem(SITZUNG_ANLAGE); } catch (e) { /* egal */ }
+            const hinweis = el('div', 'position:fixed; top:12px; right:12px; z-index:99999; padding:8px 12px; border:1px solid #9ae6b4; '
+                + 'background:#f0fff4; color:#22543d; border-radius:4px; font:13px sans-serif; box-shadow:0 2px 8px rgba(0,0,0,.15);',
+                '✓ DORA-Helper: ' + pid + ' wurde an das Artikelformular übergeben und dort verknüpft. Dieser Tab kann geschlossen werden.');
+            document.body.appendChild(hinweis);
+            setTimeout(() => hinweis.remove(), 12000);
+        }
+
         function el(tag, stil, text) {
             const e = document.createElement(tag);
             if (stil) e.style.cssText = stil;
@@ -631,6 +685,20 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
 
             // Aus dem Artikelformular uebergebene Angaben
             const mitgegeben = hashDatenLesen();
+            // Der Hash geht beim Speichern verloren (auch wenn Drupal das Formular
+            // mit einer Fehlermeldung zurueckgibt); der Tab merkt sich die Anlage
+            let anlageToken = mitgegeben && mitgegeben.token;
+            if (anlageToken) { try { sessionStorage.setItem(SITZUNG_ANLAGE, anlageToken); } catch (e) { /* egal */ } }
+            else { try { anlageToken = sessionStorage.getItem(SITZUNG_ANLAGE); } catch (e) { /* egal */ } }
+            if (anlageToken) {
+                // Nach der Pruefung oben (Capture) - nur wenn wirklich gespeichert wird
+                formular.addEventListener('submit', e => {
+                    if (e.defaultPrevented) return;
+                    const w = werteLesen(f);
+                    anlageSetzen(anlageToken, { status: 'gespeichert', zeit: Date.now(),
+                        werte: { titel: w.titel.trim(), abk: w.abk.trim(), publisher: w.publisher.trim(), issn: w.print, eissn: w.online } });
+                });
+            }
             if (mitgegeben) {
                 const vorbelegt = { titel: mitgegeben.titel, publisher: '', abk: mitgegeben.abk,
                     print: issnNormalisieren(mitgegeben.issn), online: issnNormalisieren(mitgegeben.eissn), abkSicher: true };
@@ -677,7 +745,115 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
                 eissn: af.eissn ? af.eissn.value.trim() : '',
                 doi: doiFeld ? doiFeld.value.trim() : ''
             };
+            const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+            daten.token = token;
+            anlagenAufraeumen();
+            try { sessionStorage.setItem(SITZUNG_WARTET, token); } catch (e) { /* egal */ }
+            // Tab sofort oeffnen (sonst blockiert der Popup-Blocker), warten erst,
+            // wenn der Eintrag im Speicher steht
             window.open(window.location.origin + JOURNAL_FORM_URL + HASH_PRAEFIX + encodeURIComponent(JSON.stringify(daten)), '_blank');
+            anlageSetzen(token, { status: 'offen', erstellt: Date.now(), zeit: Date.now() })
+                .then(() => anlageAbwarten(af, token));
+        }
+
+        const SITZUNG_WARTET = 'doraJournalWartet';
+        let wartetAuf = null;
+
+        // Werte direkt in die Journalfelder des Artikels schreiben - dieselben
+        // sechs Felder, die der Lookup beim Auswaehlen fuellt.
+        function journalDirektEintragen(af, pid, w) {
+            const setzen = (feld, wert) => {
+                if (!feld || wert == null) return;
+                if (feld.value === wert) return;
+                feld.value = wert;
+                feld.dispatchEvent(new Event('input', { bubbles: true }));
+                feld.dispatchEvent(new Event('change', { bubbles: true }));
+                feld.style.setProperty('background-color', '#fefcbf', 'important');
+                setTimeout(() => feld.style.removeProperty('background-color'), 6000);
+            };
+            setzen(af.titel, w.titel);
+            setzen(af.abk, w.abk || '');
+            setzen(af.publisher, w.publisher || '');
+            setzen(af.issn, w.issn || '');
+            setzen(af.eissn, w.eissn || '');
+            setzen(af.pid, pid);
+            if (typeof validateForm === 'function') { try { validateForm(); } catch (e) { /* nur Auffrischen */ } }
+        }
+
+        function wartenStatus(text, farbe) {
+            const halter = document.querySelector('.dora-journal-neu-halter');
+            if (!halter) return;
+            // Neben dem Halter, nicht darin: der Halter wird bei jeder Pruefung neu gezeichnet
+            let z = document.querySelector('.dora-journal-wartet');
+            if (!z) { z = el('div', ''); z.className = 'dora-journal-wartet'; halter.insertAdjacentElement('afterend', z); }
+            z.style.cssText = 'margin:4px 0 0 6px; font-size:12px; color:' + (farbe || '#4a5568') + ';';
+            z.textContent = text;
+        }
+
+        async function anlageAbwarten(af, token) {
+            if (wartetAuf === token) return;
+            wartetAuf = token;
+            const start = Date.now();
+            let letzteSolrSuche = 0;
+            let fertig = false;
+
+            const abschliessen = (pid, w, woher) => {
+                if (fertig) return;
+                fertig = true;
+                wartetAuf = null;
+                chrome.storage.onChanged.removeListener(beiAenderung);
+                try { sessionStorage.removeItem(SITZUNG_WARTET); } catch (e) { /* egal */ }
+                chrome.storage.local.remove(ANLAGE_PRAEFIX + token);
+                const vorhanden = af.pid && af.pid.value.trim();
+                if (/^journals:/i.test(vorhanden) && vorhanden !== pid) {
+                    wartenStatus('⚠ Neues Journal ' + pid + ' angelegt, der Artikel ist aber schon mit ' + vorhanden
+                        + ' verknüpft – nichts geändert. Bitte prüfen.', '#c53030');
+                    return;
+                }
+                journalDirektEintragen(af, pid, w);
+                artikelStand.schluessel = null;
+                wartenStatus('✓ Neues Journal ' + pid + ' verknüpft (' + woher + '). Speichern nicht vergessen.', '#2f855a');
+            };
+
+            const pruefen = async () => {
+                if (fertig) return;
+                const anlage = await anlageLesen(token);
+                if (!anlage || Date.now() - start > ANLAGE_GUELTIG) {
+                    fertig = true; wartetAuf = null;
+                    chrome.storage.onChanged.removeListener(beiAenderung);
+                    try { sessionStorage.removeItem(SITZUNG_WARTET); } catch (e) { /* egal */ }
+                    wartenStatus('');
+                    return;
+                }
+                if (anlage.status === 'angelegt' && anlage.pid && anlage.werte) {
+                    abschliessen(anlage.pid, anlage.werte, 'direkt aus dem neuen Objekt, ohne auf Solr zu warten');
+                    return;
+                }
+                if (anlage.status === 'gespeichert' && anlage.werte) {
+                    wartenStatus('⏳ Journal gespeichert – warte auf die PID des neuen Objekts …');
+                    // Rueckfall: Objektseite nicht erkannt -> in Solr suchen, sobald indexiert
+                    if (Date.now() - letzteSolrSuche > 15000) {
+                        letzteSolrSuche = Date.now();
+                        const w = anlage.werte;
+                        const issns = [w.issn, w.eissn].filter(issnGueltig);
+                        const antwort = await nachricht({ action: 'journalDubletten', titel: w.titel, issns });
+                        const treffer = antwort && antwort.success ? dublettenEinstufen(antwort.data, w.titel, issns, [])
+                            .filter(t => t.gleicherTitel && (!issns.length || t.gleicheIssn.length)) : [];
+                        if (treffer.length === 1) {
+                            abschliessen(treffer[0].pid, w, 'über den Solr-Index gefunden');
+                            return;
+                        }
+                    }
+                } else {
+                    wartenStatus('⏳ Warte auf das neue Journal aus dem anderen Tab …');
+                }
+                setTimeout(pruefen, 5000);
+            };
+            const beiAenderung = (aenderung, bereich) => {
+                if (bereich === 'local' && aenderung[ANLAGE_PRAEFIX + token]) pruefen();
+            };
+            chrome.storage.onChanged.addListener(beiAenderung);
+            pruefen();
         }
 
         // Vorhandenes Journal uebernehmen: Titel in DORA-Schreibweise setzen und die
@@ -688,6 +864,19 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
             const neuAbfragen = (af.titel.closest('.form-item') || document).querySelector('.dora-journal-knopf');
             if (neuAbfragen) neuAbfragen.click();
             else af.titel.focus();
+            // Hat der Lookup nach einigen Sekunden nicht verknuepft (mehrdeutig,
+            // langsam, Eintrag fehlt), die Werte aus Solr direkt eintragen
+            setTimeout(() => {
+                const pid = af.pid ? af.pid.value.trim() : '';
+                if (pid === treffer.pid) return;
+                if (/^journals:/i.test(pid)) return;   // anderes Journal gewaehlt: Entscheidung des Menschen
+                if (document.querySelector('.dora-journal-auswahl')) return;   // Auswahlliste offen
+                journalDirektEintragen(af, treffer.pid, {
+                    titel: treffer.titel, abk: treffer.abk, publisher: treffer.publisher,
+                    issn: treffer.issn[0] || '', eissn: treffer.eissn[0] || ''
+                });
+                artikelStand.schluessel = null;
+            }, 4000);
         }
 
         let artikelStand = { schluessel: null, lauf: 0, doiVersucht: '' };
@@ -703,6 +892,9 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
             if (schluessel === artikelStand.schluessel) return;
             artikelStand.schluessel = schluessel;
             const lauf = ++artikelStand.lauf;
+            // PID wird von der Autovervollstaendigung ohne input-Ereignis gesetzt;
+            // die Pruefbox unten rechts sonst erst beim naechsten Tastendruck aktuell
+            if (typeof validateForm === 'function') { try { validateForm(); } catch (e) { /* nur Auffrischen */ } }
 
             const zeigen = (...teile) => { if (lauf === artikelStand.lauf) halter.replaceChildren(...teile); };
             const neuKnopf = () => {
@@ -760,7 +952,8 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
             if (!treffer.length) { zeigen(neuKnopf()); return; }
 
             const t = treffer[0];
-            const k = el('button', KNOPF_STIL + ' background:#f0fff4; color:#276749; border-color:#9ae6b4;', '↪ Vorhandenes Journal übernehmen');
+            // Rot: das Journal existiert, ist aber nicht verknuepft - ein Fehler, kein Angebot
+            const k = el('button', KNOPF_STIL + ' background:#fff5f5; color:#9b2c2c; border-color:#fc8181;', '↪ Vorhandenes Journal übernehmen');
             k.type = 'button';
             k.title = `„${t.titel}“ (${t.pid}) gibt es schon in DORA. Setzt den Titel in DORA-Schreibweise und holt die Journalangaben.`;
             k.addEventListener('click', () => journalUebernehmen(af, t));
@@ -794,13 +987,20 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
             }
             // Wird bei jeder Seitenaenderung aufgerufen; laeuft nur, wenn sich Titel, PID oder ISSN geaendert haben
             artikelKnopfAktualisieren(halter, af);
+            if (!wartetAuf && window.top === window) {
+                let token = null;
+                try { token = sessionStorage.getItem(SITZUNG_WARTET); } catch (e) { /* egal */ }
+                if (token) anlageAbwarten(af, token);
+            }
         }
 
         // =====================================================================
 
+        let neuesJournalGeprueft = false;
         function pruefen() {
             if (istJournalFormular()) journalFormularAufbauen();
             else artikelKnopfSetzen();
+            if (!neuesJournalGeprueft) { neuesJournalGeprueft = true; neuesJournalMelden(); }
         }
 
         let uhr = null;

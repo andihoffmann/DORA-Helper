@@ -7262,6 +7262,20 @@ function validateForm() {
         { nurFunktionswoerter: true }));
     regel('Book Title', () => checkSentenceCase(bookTitleEl, 'Book Title', errors));
 
+    // Journaltitel ohne Verknuepfung zum Journal-Objekt (PID journals:…):
+    // dann fehlen Abkuerzung, ISSN und Publisher aus dem MADS-Objekt, und der
+    // Artikel haengt nicht am Journal. Laeuft nach der Sentence-case-Pruefung,
+    // weil die das Feld zuruecksetzt; hier wird nur markiert, nie entmarkiert.
+    regel('Journal-Verknüpfung', () => {
+        if (istJournalObjekt || !hostIstJournal || !procTitleEl) return;
+        const pidEl = document.querySelector('input[name="host[titleInfo][pid]"]');
+        if (!pidEl) return;
+        attachListener(pidEl);
+        if (!procTitleEl.value.trim() || /^journals:/i.test(pidEl.value.trim())) return;
+        markError(procTitleEl, true, 'Journal ist nicht mit dem Journal-Objekt in DORA verknüpft. Bitte aus der Liste auswählen oder „Vorhandenes Journal übernehmen“.');
+        errors.push('<b>Journal Title</b>: Nicht mit dem Journal-Objekt verknüpft (PID fehlt). Bitte aus der Liste auswählen oder „Vorhandenes Journal übernehmen“ / „Journal neu anlegen“.');
+    });
+
     // Rule 4: Author Table Validation (including PSI Affiliation check)
     const pubYear = pubYearEl ? pubYearEl.value.trim() : null;
     regel('Autorenzeilen', () => validateAuthorRows(errors, pubYear));
