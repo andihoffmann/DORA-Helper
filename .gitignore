@@ -176,3 +176,6 @@ DOCUMENTATION.md
 .github/skills/impeccable/scripts/live/frameworks/tag-strategy.mjs
 .github/skills/impeccable/scripts/live/frameworks/tanstack-start.mjs
 .github/skills/impeccable/scripts/live/frameworks/vite-generic.mjs
+
+# Einstellungsdatei (API-Keys, PSI-Personendaten) - nie committen
+dora-helper-einstellungen*.json

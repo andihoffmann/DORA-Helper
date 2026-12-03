@@ -706,6 +706,17 @@ als Vollbild über die Seite und arbeitet die Liste ohne Seitenwechsel ab.
 ## Configuration
 
 Customization via the **Options** page:
+1.  **Einstellungsdatei** (`options_konfig.js`): Statt API-Keys und
+    PSI-Daten auf jedem Rechner einzeln einzutragen, eine Datei
+    **importieren**. Sie trägt Scopus-Key, Elsevier-Insttoken,
+    Anthropic-Key (+ Haiku-Modell), OPF-Key und die PSI-Affiliationsdaten;
+    Persönliches (QC-Initialen, PDF-Anzeige, Keyword-Ausnahmen) bleibt
+    unberührt. Erstellt wird sie unter *Einstellungsdatei aus diesem Browser
+    erstellen* in einem eingerichteten Browser, wahlweise **mit Passphrase
+    versiegelt** (PBKDF2-SHA-256, 600 000 Runden → AES-GCM-256). Die Datei
+    enthält Schlüssel und Personendaten: nur auf ein internes Laufwerk, die
+    Passphrase getrennt weitergeben. `dora-helper-einstellungen*.json` steht
+    in `.gitignore`, gelangt also weder ins Repository noch in die XPI.
 1.  **Scopus API Key**: Required for Corresponding Author checks.
 1.  **Open Policy Finder API Key** (`opfApiKey`): für Embargo und Lizenz des
     AAM in der PDF-Verwaltung. Kostenlos bei Jisc.

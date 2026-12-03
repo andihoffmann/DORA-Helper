@@ -19,6 +19,38 @@
   <div style="text-align: center; margin-bottom: 20px;">
     <img src="icons/logo-128.png" alt="DORA Helper Logo" style="width: 80px; height: 80px;">
   </div>
+  <div class="section" style="background:#f7fbff; border:1px solid #bee3f8; border-radius:6px; padding:12px;">
+    <h2>Einstellungsdatei</h2>
+    <div class="hint">
+      Statt alles einzeln einzutragen: Einstellungsdatei importieren. Sie
+      enthält die API-Keys (Scopus, Elsevier, Anthropic, Open Policy Finder)
+      und die PSI-Affiliationsdaten. Persönliches (QC-Initialen, PDF-Anzeige)
+      bleibt, wie es ist.
+    </div>
+    <input type="file" id="konfigDatei" accept=".json,application/json">
+    <div id="konfigImportPassZeile" style="display:none; margin-top:8px;">
+      <input type="password" id="konfigImportPass" placeholder="Passphrase der Datei" style="width:100%; padding:8px; box-sizing:border-box;">
+    </div>
+    <button id="konfigImport">Importieren</button>
+    <div id="konfigImportStatus" class="hint" style="margin-top:6px;"></div>
+
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer; font-size:0.9em;">Einstellungsdatei aus diesem Browser erstellen …</summary>
+      <div class="hint" style="margin-top:8px;">
+        Die Datei enthält Schlüssel und Personendaten (PSI). Nur auf einem
+        internen Laufwerk ablegen, nicht per E-Mail verschicken und nie ins
+        Repository legen. Mit Passphrase wird sie verschlüsselt; die
+        Passphrase separat weitergeben.
+      </div>
+      <label style="display:block;"><input type="checkbox" id="konfigExportKeys" checked> API-Keys</label>
+      <label style="display:block;"><input type="checkbox" id="konfigExportPsi" checked> PSI-Affiliationsdaten</label>
+      <input type="password" id="konfigExportPass" placeholder="Passphrase (empfohlen, mind. 10 Zeichen)" style="width:100%; padding:8px; box-sizing:border-box; margin-top:8px;">
+      <input type="password" id="konfigExportPass2" placeholder="Passphrase wiederholen" style="width:100%; padding:8px; box-sizing:border-box; margin-top:6px;">
+      <button id="konfigExport">Exportieren</button>
+      <div id="konfigExportStatus" class="hint" style="margin-top:6px;"></div>
+    </details>
+  </div>
+
   <div class="section">
     <h2>Scopus API Key</h2>
     <div class="hint">
@@ -151,5 +183,6 @@
   </div>
 
   <script src="options.js"></script>
+  <script src="options_konfig.js"></script>
 </body>
 </html>

@@ -689,16 +689,41 @@ function showStatus(elementId) {
   setTimeout(() => { status.style.opacity = '0'; }, 2000);
 }
 
-// 4. PSI Data Upload (Chunked)
+// 4. PSI-Daten speichern (in Teilen, wegen der Grösse). Wird vom Upload und
+// vom Import der Einstellungsdatei (options_konfig.js) benutzt.
+const PSI_CHUNK_SIZE = 1024 * 1024; // 1MB chunks
+
+async function psiDatenSpeichern(content, fileName, fortschritt) {
+  const totalChunks = Math.ceil(content.length / PSI_CHUNK_SIZE);
+  const timestamp = new Date().toLocaleString();
+
+  // Alte Daten zuerst entfernen (Speicherlimit), auch überzählige alte Teile
+  const { psiData_meta: alt } = await chrome.storage.local.get('psiData_meta');
+  const altTeile = alt && alt.totalChunks ? alt.totalChunks : 0;
+  const weg = ['psiData', 'psiDataContent'];
+  for (let i = totalChunks; i < altTeile; i++) weg.push(`psiData_chunk_${i}`);
+  await chrome.storage.local.remove(weg);
+
+  for (let i = 0; i < totalChunks; i++) {
+    if (fortschritt) fortschritt(i + 1, totalChunks);
+    await chrome.storage.local.set({ [`psiData_chunk_${i}`]: content.substring(i * PSI_CHUNK_SIZE, (i + 1) * PSI_CHUNK_SIZE) });
+  }
+  await chrome.storage.local.set({
+    psiData_meta: { totalChunks, timestamp, fileName },
+    psiDataLastUpdated: timestamp
+  });
+  if (document.getElementById('lastUpdated')) {
+    document.getElementById('lastUpdated').textContent = "Zuletzt aktualisiert: " + timestamp;
+  }
+  return timestamp;
+}
+
 function handlePsiDataUpload() {
   const fileInput = document.getElementById('psiDataFile');
   const statusSpan = document.getElementById('uploadStatus');
 
   if (!fileInput.files.length) return;
-
   const file = fileInput.files[0];
-  const CHUNK_SIZE = 1024 * 1024; // 1MB chunks
-  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
 
   if (statusSpan) {
     statusSpan.textContent = "Lese Datei...";
@@ -708,56 +733,15 @@ function handlePsiDataUpload() {
 
   const reader = new FileReader();
   reader.onload = async function (e) {
-    const content = e.target.result;
-    const timestamp = new Date().toLocaleString();
-
     try {
-      // 1. Clear old data first to avoid quota errors during overwrite
-      await chrome.storage.local.remove(['psiData', 'psiDataContent']); // Remove legacy keys
-      // We also need to remove old chunks, but we don't know how many there were.
-      // Best effort: remove metadata first.
-
-      // 2. Save Chunks
-      for (let i = 0; i < totalChunks; i++) {
-        const start = i * CHUNK_SIZE;
-        const end = start + CHUNK_SIZE;
-        const chunk = content.substring(start, end);
-        const key = `psiData_chunk_${i}`;
-
-        if (statusSpan) statusSpan.textContent = `Speichere Teil ${i + 1}/${totalChunks}...`;
-
-        await new Promise((resolve, reject) => {
-          chrome.storage.local.set({ [key]: chunk }, () => {
-            if (chrome.runtime.lastError) reject(chrome.runtime.lastError);
-            else resolve();
-          });
-        });
-      }
-
-      // 3. Save Metadata
-      await new Promise((resolve, reject) => {
-        chrome.storage.local.set({
-          psiData_meta: {
-            totalChunks: totalChunks,
-            timestamp: timestamp,
-            fileName: file.name
-          },
-          psiDataLastUpdated: timestamp
-        }, () => {
-          if (chrome.runtime.lastError) reject(chrome.runtime.lastError);
-          else resolve();
-        });
+      await psiDatenSpeichern(e.target.result, file.name, (i, n) => {
+        if (statusSpan) statusSpan.textContent = `Speichere Teil ${i}/${n}...`;
       });
-
       if (statusSpan) {
         statusSpan.textContent = "Gespeichert!";
         statusSpan.style.color = "green";
         setTimeout(() => { statusSpan.style.display = "none"; }, 3000);
       }
-      if (document.getElementById('lastUpdated')) {
-        document.getElementById('lastUpdated').textContent = "Zuletzt aktualisiert: " + timestamp;
-      }
-
     } catch (error) {
       console.error("Upload failed:", error);
       if (statusSpan) {
