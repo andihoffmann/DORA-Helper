@@ -860,11 +860,24 @@ function pruefeSatzschreibung(rohtext, optionen) {
     // Eigennamen-Felder (Journaltitel) werden nicht weiter geprueft
     if (opt.eigenname) return { ok: true, sprache: '', art: null, woerter: [], meldung: '' };
 
-    // 2. Fehlender Grossbuchstabe am Anfang
-    if (!/[A-ZÄÖÜÀ-ÖØ-Þ]/.test(text) && alleWoerter.length >= 3) {
+    // 2. Fehlender Grossbuchstabe am Anfang. Beginnt der Titel mit einer Zahl
+    // ("21st conference of the parties"), gibt es keinen Anfangsbuchstaben.
+    const anfangsZeichen = /[\p{L}\p{N}]/u.exec(text);
+    const beginntMitZahl = !!anfangsZeichen && /\p{N}/u.test(anfangsZeichen[0]);
+    if (!beginntMitZahl && !/[A-ZÄÖÜÀ-ÖØ-Þ]/.test(text) && alleWoerter.length >= 3) {
         return {
             ok: false, sprache: '', art: 'kleinanfang', woerter: [],
             meldung: 'beginnt klein - der erste Buchstabe gehört gross.'
+        };
+    }
+
+    // Ordnungszahl mit grosser Endung ("21St", "33RD") - Fehler des Case Changers
+    const ordinale = alleWoerter.map(satzWortKern).filter(k => /^\d+(st|nd|rd|th)$/i.test(k) && !/^\d+(st|nd|rd|th)$/.test(k));
+    if (ordinale.length) {
+        const liste = Array.from(new Set(ordinale)).slice(0, 3).map(w => '«' + w + '»').join(', ');
+        return {
+            ok: false, sprache: '', art: 'ordinal', woerter: ordinale,
+            meldung: `Ordnungszahl mit grosser Endung (${liste}) – klein schreiben (21st, 33rd).`
         };
     }
 
@@ -1033,6 +1046,9 @@ function satzTeilUmwandeln(teil, kontext) {
     const vorn = rand[1], kern = rand[2], hinten = rand[3];
     if (!kern) return teil;
 
+    const ordinal = SATZ_ORDINAL_RE.exec(kern);
+    if (ordinal) return vorn + ordinal[1] + ordinal[2].toLowerCase() + hinten;
+
     if (kontext.geschrien) {
         // Alles gross: Abkuerzungen ohne Vokal, Formeln und Orte erkennt
         // tokenSchreibweise; der Rest wird klein
@@ -1064,7 +1080,14 @@ function satzTeilUmwandeln(teil, kontext) {
     return vorn + klein + hinten;
 }
 
+// Ordnungszahlen ("21st", "33rd", "2nd", "4th"): die Endung bleibt immer klein
+const SATZ_ORDINAL_RE = /^(\d+)(st|nd|rd|th)$/i;
+
 function grossAnfang(wort) {
+    // Beginnt das Wort mit einer Ziffer ("21st", "3D", "2nd"), gibt es keinen
+    // Anfangsbuchstaben, der gross werden muesste
+    const erstes = /[\p{L}\p{N}]/u.exec(wort);
+    if (erstes && /\p{N}/u.test(erstes[0])) return wort;
     return wort.replace(/[\p{L}]/u, b => b.toUpperCase());
 }
 
