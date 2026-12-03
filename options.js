@@ -591,6 +591,7 @@ function restoreOptions() {
     scopusApiKey: '',
     elsevierInsttoken: '',
     anthropicApiKey: '',
+    opfApiKey: '',
     haikuModel: '',
     haikuAutoAnalyse: true,
     psiDataLastUpdated: '',
@@ -607,6 +608,7 @@ function restoreOptions() {
     if (document.getElementById('scopusKey')) document.getElementById('scopusKey').value = items.scopusApiKey;
     if (document.getElementById('elsevierInsttoken')) document.getElementById('elsevierInsttoken').value = items.elsevierInsttoken;
     if (document.getElementById('anthropicKey')) document.getElementById('anthropicKey').value = items.anthropicApiKey;
+    if (document.getElementById('opfKey')) document.getElementById('opfKey').value = items.opfApiKey;
     if (document.getElementById('haikuModel')) document.getElementById('haikuModel').value = items.haikuModel;
     if (document.getElementById('haikuAutoAnalyse')) document.getElementById('haikuAutoAnalyse').checked = items.haikuAutoAnalyse;
     if (document.getElementById('enableBatchQc')) document.getElementById('enableBatchQc').checked = items.enableBatchQc;
@@ -624,6 +626,13 @@ function saveScopus() {
     ? document.getElementById('elsevierInsttoken').value.trim() : '';
   chrome.storage.local.set({ scopusApiKey: scopusKey, elsevierInsttoken: insttoken }, function () {
     showStatus('statusScopus');
+  });
+}
+
+// 2a. Speichern Open Policy Finder
+function saveOpf() {
+  chrome.storage.local.set({ opfApiKey: document.getElementById('opfKey').value.trim() }, function () {
+    showStatus('statusOpf');
   });
 }
 
@@ -764,6 +773,7 @@ document.addEventListener('DOMContentLoaded', () => {
   restoreOptions();
   if (document.getElementById('saveScopus')) document.getElementById('saveScopus').addEventListener('click', saveScopus);
   if (document.getElementById('saveHaiku')) document.getElementById('saveHaiku').addEventListener('click', saveHaiku);
+  if (document.getElementById('saveOpf')) document.getElementById('saveOpf').addEventListener('click', saveOpf);
   if (document.getElementById('saveKeywords')) document.getElementById('saveKeywords').addEventListener('click', saveKeywords);
   if (document.getElementById('saveBatchQc')) document.getElementById('saveBatchQc').addEventListener('click', saveBatchQc);
   if (document.getElementById('savePdfMode')) document.getElementById('savePdfMode').addEventListener('click', savePdfMode);

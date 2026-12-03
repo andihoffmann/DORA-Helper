@@ -434,6 +434,48 @@ Upload wird nie blockiert.
 
 ---
 
+#### Open Policy Finder: Embargo für das akzeptierte Manuskript
+
+Steht in der PDF-Verwaltung (`lib4ridora_pdf_management`) oder im
+Upload-Schritt beim Ingest eine Datei auf **accepted version**, erscheint
+unter ihrem Lizenzfeld eine Zeile aus **Open Policy Finder** (Jisc, vormals
+Sherpa Romeo):
+
+*   **Online (Crossref)**: Online-Erscheinungsdatum. Fehlt es, steht das
+    Print-/Issued-Datum mit Hinweis da, ohne DOI das Jahr aus DORA.
+*   **Embargo** und **Embargo bis** (ab diesem Datum gerechnet; „ca.“, wenn
+    kein Tagesdatum bekannt ist). Massgeblich ist die gebührenfreie
+    Repositoriums-Regel ohne Förderer-Auflage mit dem kürzesten Embargo.
+*   **Bedingungen** des Verlags (z. B. „Must link to publisher version with
+    DOI“).
+
+*   **In DORA: …** – steht die Datei auf *Embargo*, wird das Embargo-Datum
+    (Felder `…-embargo-date-month/-day/-year`) mit dem OPF-Ende verglichen:
+    **passt**, **zu früh** (rot, **übernehmen** setzt das OPF-Ende),
+    **später als OPF** (zulässig) oder, wenn Crossref nur Jahr/Monat kennt,
+    **evtl. zu früh** mit dem möglichen Zeitfenster. Bei *Public* gilt die
+    Warnung „öffentlich, obwohl das Embargo läuft“; *Intranet*/*Private*
+    werden nicht geprüft.
+*   **Lizenz** (*Conditions for Reuse*) – nur wenn etwas nicht stimmt, mit
+    der Beschriftung aus dem Formular: „Creative Commons:
+    Attribution-NonCommercial-NoDerivs“ **ohne Version** (Wert `CC BY-NC-ND`),
+    „Unspecified“, obwohl OPF eine CC-Lizenz verlangt, oder „CC BY 4.0“ ≠ OPF.
+    **wählen** setzt die passende Option (bevorzugt 4.0, nie IGO/UK).
+    IGO-/UK-Varianten mit Version gelten als korrekt. Gespeichert wird
+    erst mit **Update properties**.
+    Ist die Lizenz nur mit Förderer-Auflage zulässig, steht das gelb da.
+    Nennt OPF nur eine Verlagslizenz (z. B. Springer Nature), bleibt eine
+    leere Lizenz unbeanstandet.
+
+Die Zeile wird rot (⛔), wenn die Lizenz fehlt oder abweicht, das
+Embargo-Datum zu früh ist oder die Datei öffentlich ist, obwohl das Embargo
+noch läuft; gelb (⚠️) bei fehlender
+Versionsnummer oder Förderer-Auflage. „OPF“ verlinkt auf den Eintrag in Open Policy Finder, **↻**
+fragt neu ab. OPF wird nur abgefragt, wenn es eine AAM-Datei gibt; die
+Antworten werden je ISSN 14 Tage zwischengespeichert (`doraOpfCache`).
+Benötigt den **Open Policy Finder API Key** in den Einstellungen. Code:
+`opf_background.js` (Abfrage, Cache), `opf_pdf.js` (Anzeige).
+
 #### Journal neu erfassen
 
 Im Formular für ein neues Journal (`journals:collection` → Ingest) steht oben
@@ -665,6 +707,8 @@ als Vollbild über die Seite und arbeitet die Liste ohne Seitenwechsel ab.
 
 Customization via the **Options** page:
 1.  **Scopus API Key**: Required for Corresponding Author checks.
+1.  **Open Policy Finder API Key** (`opfApiKey`): für Embargo und Lizenz des
+    AAM in der PDF-Verwaltung. Kostenlos bei Jisc.
 1.  **PDFs öffnen**: Eingebauter Betrachter (Standard) oder direkt Adobe
     Acrobat (`pdfOpenInAdobe`).
 1.  **Geöffnete PDFs automatisch ablegen** (`autoDownloadPreview`, Standard
