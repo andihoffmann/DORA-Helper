@@ -727,6 +727,14 @@ async function openPopupWindow(request) {
     return { windowId: neu.id, reused: false };
 }
 
+// Klick auf das Symbol in der Symbolleiste: Einstellungen öffnen. Ohne
+// Popup und ohne diesen Handler passierte beim Klick nichts.
+if (chrome.action && chrome.action.onClicked) {
+    chrome.action.onClicked.addListener(() => {
+        chrome.runtime.openOptionsPage().catch(err => console.warn('DORA-Helper: Einstellungen nicht geöffnet', err));
+    });
+}
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === "fetchData") {
         fetchMetadata(request.doi)
