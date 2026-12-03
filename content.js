@@ -6059,6 +6059,7 @@ function injectBulkDataTool() {
                 <option value=";">Semikolon (;)</option>
                 <option value="\\n">Zeilenumbruch (Enter)</option>
                 <option value="-">Strich (-)</option>
+                <option value="punkt">Punkt (·, •, cdot)</option>
             </select>
         </div>
         <textarea id="dora-bulk-keyword-text" placeholder="Beispiel: Climate change, hydrology, water quality..." style="width: 100%; height: 60px; margin-bottom: 5px; padding: 5px; box-sizing: border-box;"></textarea>
@@ -6211,33 +6212,62 @@ async function processBulkEditors(text, separatorMode) {
     return fuellePersonenZeilen('editoren', parseNamensliste(bereinigt, separatorMode));
 }
 
-async function processBulkKeywords(text, separatorMode) {
+// Punkte, die Verlage zwischen Keywords setzen: Mittelpunkt, Aufzaehlungs-
+// zeichen, Operator-Punkte, Katakana-Punkt und die Symbol-Schrift-Bullets
+// (Private Use Area), die beim Kopieren aus Word-PDFs entstehen; dazu das
+// Ersatzzeichen, wenn ein solcher Punkt beim Kopieren verloren ging.
+const KEYWORD_PUNKT_RE = /[\u00B7\u2022\u2027\u2219\u22C5\u25CF\u25AA\u25E6\u30FB\uF0A7\uF0B7\uFFFD]/g;
+// "\cdot" bzw. "cdot" aus LaTeX-PDFs, oft ohne Leerzeichen am naechsten Wort
+// ("impact cdotSnow"), auch in $...$
+const KEYWORD_CDOT_RE = /\$?\s*\\?cdot\s*\$?(?=\s|\p{Lu}|\p{N}|$)/gu;
+const KEYWORD_PUNKT_MARKE = '\u0001';
+
+// Text aus dem Bulk-Feld in einzelne Keywords zerlegen. Punkte und "cdot"
+// trennen immer; im Modus "auto" gewinnen sie vor Komma & Co., weil Verlage
+// sie nur als Trenner verwenden.
+function keywordsZerlegen(text, separatorMode) {
+    let t = (text || '')
+        // Ueberschrift mitkopiert ("Keywords:", "Key words", "Schlüsselwörter:")
+        .replace(/^\s*(key\s*-?\s*words?|index terms|schlagw(ö|oe)rter|schl(ü|ue)sselw(ö|oe)rter|mots[- ]cl(é|e)s|parole chiave)\s*[:：.—–-]?\s*/i, '')
+        .replace(KEYWORD_CDOT_RE, KEYWORD_PUNKT_MARKE)
+        .replace(KEYWORD_PUNKT_RE, KEYWORD_PUNKT_MARKE);
+    const hatPunkte = t.includes(KEYWORD_PUNKT_MARKE);
+
     let sep = separatorMode;
     if (sep === 'auto') {
-        const counts = {
-            ',': (text.match(/,/g) || []).length,
-            ';': (text.match(/;/g) || []).length,
-            '\\n': (text.match(/\n/g) || []).length,
-            '-': (text.match(/-/g) || []).length
-        };
-        let maxCount = 0;
-        sep = ',';
-        for (const [key, count] of Object.entries(counts)) {
-            if (count > maxCount) {
-                maxCount = count;
-                sep = key;
+        if (hatPunkte) {
+            sep = 'punkt';
+        } else {
+            const counts = {
+                ',': (t.match(/,/g) || []).length,
+                ';': (t.match(/;/g) || []).length,
+                '\\n': (t.match(/\n/g) || []).length,
+                '-': (t.match(/-/g) || []).length
+            };
+            let maxCount = 0;
+            sep = ',';
+            for (const [key, count] of Object.entries(counts)) {
+                if (count > maxCount) {
+                    maxCount = count;
+                    sep = key;
+                }
             }
         }
     }
 
-    let rawList = [];
-    if (sep === '\\n') {
-        rawList = text.split(/\n/);
-    } else {
-        rawList = text.split(sep);
-    }
+    let rawList = t.split(KEYWORD_PUNKT_MARKE);
+    if (sep === '\\n') rawList = rawList.flatMap(k => k.split(/\n/));
+    else if (sep !== 'punkt') rawList = rawList.flatMap(k => k.split(sep));
 
-    const keywords = rawList.map(k => k.trim()).filter(k => k.length > 0);
+    return rawList
+        .map(k => k.replace(/\s+/g, ' ').trim().replace(/^[,;.\s]+|[,;\s]+$/g, ''))
+        // Schlusspunkt der Liste weg, Abkuerzungen mit mehreren Punkten ("U.S.") bleiben
+        .map(k => (k.match(/\./g) || []).length === 1 && k.endsWith('.') ? k.slice(0, -1).trim() : k)
+        .filter(k => k.length > 0);
+}
+
+async function processBulkKeywords(text, separatorMode) {
+    const keywords = keywordsZerlegen(text, separatorMode);
     if (keywords.length === 0) return;
 
     // We use an async loop and re-fetch elements because Drupal AJAX replaces the DOM!
