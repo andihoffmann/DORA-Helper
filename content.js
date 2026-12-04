@@ -8488,21 +8488,29 @@ function initPdfLicenseChecker() {
             console.log(`[DORA-Helper] Selected License: ${selectedVal}, Crossref: ${mappedCrossref}`);
 
             if (mappedCrossref && selectedVal !== mappedCrossref && !selectedVal.startsWith(mappedCrossref)) {
-                if (!warningDiv || warningDiv.dataset.mapped !== mappedCrossref) {
+                // Verlage mit bekannt veralteter Lizenzversion in Crossref (z.B. RSC: 3.0 statt 4.0):
+                // weicht nur die Versionsnummer ab, gibt es einen Hinweis statt eines Fehlers.
+                const nurHinweis = istVeralteteCrossrefLizenzversion(cachedCrossrefDoi, mappedCrossref, selectedVal);
+                const modus = nurHinweis ? 'hinweis' : 'fehler';
+                const farbe = nurHinweis
+                    ? { text: '#8a5a00', rand: '#f6d58b', grund: '#fffbeb', icon: '#d69e2e' }
+                    : { text: '#9b1c1c', rand: '#f8b4b4', grund: '#fdf2f2', icon: '#e02424' };
+                if (!warningDiv || warningDiv.dataset.mapped !== mappedCrossref || warningDiv.dataset.modus !== modus) {
                     if (!warningDiv) {
                         warningDiv = createEl('div', 'dora-license-warning');
                         warningDiv.dataset.for = baseId;
-                        warningDiv.style.cssText = 'color: #9b1c1c; font-size: 0.95em; font-weight: 500; margin-top: 10px; padding: 12px 16px; background-color: #fdf2f2; border: 1px solid #f8b4b4; border-radius: 6px; display: flex; width: fit-content; max-width: 800px; align-items: center; gap: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); line-height: 1.4;';
                         targetWrapper.parentNode.insertBefore(warningDiv, targetWrapper.nextSibling);
                     }
+                    warningDiv.style.cssText = `color: ${farbe.text}; font-size: 0.95em; font-weight: 500; margin-top: 10px; padding: 12px 16px; background-color: ${farbe.grund}; border: 1px solid ${farbe.rand}; border-radius: 6px; display: flex; width: fit-content; max-width: 800px; align-items: center; gap: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); line-height: 1.4;`;
                     warningDiv.dataset.mapped = mappedCrossref;
+                    warningDiv.dataset.modus = modus;
                     // Lizenz-URL und -Name kommen von Crossref (Verlagsangaben),
                     // deshalb per DOM statt innerHTML.
                     warningDiv.textContent = '';
                     const svgNs = 'http://www.w3.org/2000/svg';
                     const svg = document.createElementNS(svgNs, 'svg');
                     [['width', '20'], ['height', '20'], ['viewBox', '0 0 24 24'], ['fill', 'none'], ['stroke', 'currentColor'],
-                     ['stroke-width', '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['style', 'flex-shrink: 0; color: #e02424;']]
+                     ['stroke-width', '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['style', `flex-shrink: 0; color: ${farbe.icon};`]]
                         .forEach(([k, v]) => svg.setAttribute(k, v));
                     const pfad = document.createElementNS(svgNs, 'path');
                     pfad.setAttribute('d', 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z');
@@ -8515,7 +8523,9 @@ function initPdfLicenseChecker() {
                     });
                     warningDiv.appendChild(svg);
 
-                    const textDiv = createEl('div', '', 'Crossref gibt für diese Publikation abweichend die folgende Lizenz an: ');
+                    const textDiv = createEl('div', '', nurHinweis
+                        ? 'Crossref meldet '
+                        : 'Crossref gibt für diese Publikation abweichend die folgende Lizenz an: ');
                     const lizenzLink = createEl('a', '', mappedCrossref);
                     // Nur http(s)-Links übernehmen, sonst bleibt es reiner Text
                     if (/^https?:\/\//i.test(fullUrl || '')) {
@@ -8523,8 +8533,12 @@ function initPdfLicenseChecker() {
                         lizenzLink.target = '_blank';
                         lizenzLink.rel = 'noopener noreferrer';
                     }
-                    lizenzLink.style.cssText = 'color: #9b1c1c; text-decoration: underline; font-weight: 700; margin-left: 4px;';
+                    lizenzLink.style.cssText = `color: ${farbe.text}; text-decoration: underline; font-weight: 700; margin-left: 4px;`;
                     textDiv.appendChild(lizenzLink);
+                    if (nurHinweis) {
+                        textDiv.appendChild(document.createTextNode(
+                            '. Dieser Verlag liefert über Crossref oft noch die alte Lizenzversion aus. Bitte die Version im PDF prüfen.'));
+                    }
                     warningDiv.appendChild(textDiv);
                 }
                 if (warningDiv.style.display !== 'flex') {
@@ -8560,6 +8574,24 @@ function initPdfLicenseChecker() {
             }
         }, true); // TRUE = Capture Phase
     }
+}
+
+// DOI-Präfixe von Verlagen, deren Crossref-Lizenz-URL eine veraltete CC-Version trägt.
+// RSC (10.1039) meldet z.B. "by/3.0", obwohl die Artikel unter CC BY 4.0 stehen.
+const CROSSREF_LIZENZVERSION_VERALTET = ['10.1039/'];
+
+// true, wenn der DOI zu einem solchen Verlag gehört und sich Crossref-Lizenz und
+// gewählte DORA-Lizenz nur in der Versionsnummer unterscheiden (gleiche Lizenzart).
+function istVeralteteCrossrefLizenzversion(doi, crossrefLizenz, doraLizenz) {
+    const d = (doi || '').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '');
+    if (!CROSSREF_LIZENZVERSION_VERALTET.some(p => d.startsWith(p))) return false;
+    const zerlege = (wert) => {
+        const m = (wert || '').trim().match(/^(CC [A-Z-]+)(?:\s+(\d+(?:\.\d+)?))?/i);
+        return m ? { art: m[1].toUpperCase(), version: m[2] || '' } : null;
+    };
+    const cr = zerlege(crossrefLizenz);
+    const dora = zerlege(doraLizenz);
+    return !!(cr && dora && cr.art === dora.art && cr.version !== dora.version);
 }
 
 function mapCrossrefLicenseToDora(url) {
