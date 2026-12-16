@@ -646,7 +646,12 @@ The assistant validates form fields as you type, highlighting issues with a **re
         30 Tage, höchstens 5000 Paare), je Durchgang höchstens 60 Nachfragen.
         Gesendet werden nur einzelne Wortpaare, nie ganze Titel oder Abstracts.
         Titel und Abstract bekommen eine gepunktete Markierung, die Meldung steht
-        in der Fehlerliste. Nicht geprüft: Gattungsnamen allein, Trivialnamen.
+        in der Fehlerliste.
+        Im WYSIWYG-Editor werden die Fundstellen zusätzlich **hellrot hinterlegt** (CSS Custom Highlight API, Firefox ab 140). Die
+        Markierung verändert den Feldinhalt nicht und wird nicht mitgespeichert;
+        sie verschwindet, sobald der Name kursiv gesetzt ist. Jede Änderung im
+        Editor (auch über den Kursiv-Knopf) löst nach 0,4 s Ruhe eine neue Prüfung aus. Ein nicht kursiver
+        Punkt in einer Abkürzung („*P*. *abies*“) gilt nicht als Fehler. Nicht geprüft: Gattungsnamen allein, Trivialnamen.
 *   **PSI Affiliation Check**: Validates Group, Lab, and Division against historical data for the publication year.
 *   **Error Summary Panel**: A minimizable panel at the bottom right provides a "to-do list" of issues to fix before saving.
 

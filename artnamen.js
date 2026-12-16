@@ -141,40 +141,48 @@ function artnamenKandidat(gattung, epitheton) {
 }
 
 // HTML-Feldinhalt in Text und Kursiv-Maske (je Zeichen) zerlegen
-function artnamenTextUndKursiv(html) {
-    const doc = new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html');
+// Nimmt einen HTML-String oder direkt den Body des Editors. Für den Body wird
+// zusätzlich festgehalten, aus welchem Textknoten jedes Zeichen stammt - damit
+// lassen sich die Fundstellen im Editor einfärben.
+function artnamenTextUndKursiv(quelle) {
+    const wurzel = (typeof quelle === 'string' || quelle == null)
+        ? new DOMParser().parseFromString('<body>' + (quelle || '') + '</body>', 'text/html').body
+        : quelle;
     let text = '';
     const kursiv = [];
+    const pos = [];
     const laufen = (knoten, istKursiv) => {
         knoten.childNodes.forEach(k => {
             if (k.nodeType === 3) {
-                text += k.textContent;
-                for (let i = 0; i < k.textContent.length; i++) kursiv.push(istKursiv);
+                const t = k.textContent;
+                text += t;
+                for (let i = 0; i < t.length; i++) { kursiv.push(istKursiv); pos.push([k, i]); }
             } else if (k.nodeType === 1) {
-                const tag = k.tagName;
+                const tag = k.tagName.toUpperCase();
                 const style = (k.getAttribute('style') || '').toLowerCase();
                 const neu = istKursiv || tag === 'EM' || tag === 'I' || /font-style\s*:\s*italic/.test(style);
-                if (tag === 'BR' || tag === 'P' || tag === 'DIV') { text += ' '; kursiv.push(false); }
+                if (tag === 'BR' || tag === 'P' || tag === 'DIV') { text += ' '; kursiv.push(false); pos.push(null); }
                 laufen(k, neu);
             }
         });
     };
-    laufen(doc.body, false);
-    return { text, kursiv };
+    laufen(wurzel, false);
+    return { text, kursiv, pos };
 }
 
 function artnamenKursivStatus(kursiv, text, von, bis) {
     let alle = true, einige = false;
     for (let i = von; i < bis; i++) {
-        if (/\s/.test(text[i])) continue;
+        if (!/[A-Za-z]/.test(text[i])) continue;   // Leerzeichen, Punkt: egal
         if (kursiv[i]) einige = true; else alle = false;
     }
     return alle ? 'ganz' : (einige ? 'teilweise' : 'nicht');
 }
 
-// Befunde für ein HTML-Feld (Titel, Abstract): [{ fund, art, problem }]
-function artnamenInHtml(html) {
-    const { text, kursiv } = artnamenTextUndKursiv(html);
+// Befunde für ein HTML-Feld (Titel, Abstract): [{ fund, art, problem, von, bis }]
+// Mit dem Editor-Body als Quelle trägt das Ergebnis zusätzlich .pos.
+function artnamenInHtml(quelle) {
+    const { text, kursiv, pos } = artnamenTextUndKursiv(quelle);
     const befunde = [];
     const bestaetigt = new Set();
     let m;
@@ -190,7 +198,8 @@ function artnamenInHtml(html) {
         if (istArt === undefined) { artnameNachfragen(name); continue; }
         if (!istArt) continue;
         bestaetigt.add(name);
-        befunde.push({ fund, art: name, problem: status === 'teilweise' ? 'nur teilweise kursiv' : 'nicht kursiv' });
+        befunde.push({ fund, art: name, problem: status === 'teilweise' ? 'nur teilweise kursiv' : 'nicht kursiv',
+            von: m.index, bis: m.index + fund.length });
     }
 
     // Gross geschriebenes Artepitheton ("Cenococcum Geophilum")
@@ -200,7 +209,8 @@ function artnamenInHtml(html) {
         if (!artnamenKandidat(m[1], m[2].toLowerCase())) continue;
         const istArt = artnameBekannt(name);
         if (istArt === undefined) { artnameNachfragen(name); continue; }
-        if (istArt) befunde.push({ fund: m[0], art: name, problem: 'Artepitheton klein schreiben' });
+        if (istArt) befunde.push({ fund: m[0], art: name, problem: 'Artepitheton klein schreiben',
+            von: m.index, bis: m.index + m[0].length });
     }
 
     // Abgekürzte Formen ("P. abies") - nur wenn der volle Name im selben Feld steht
@@ -210,9 +220,11 @@ function artnamenInHtml(html) {
         if (!passend) continue;
         const status = artnamenKursivStatus(kursiv, text, m.index, m.index + m[0].length);
         if (status !== 'ganz') {
-            befunde.push({ fund: m[0], art: passend, problem: status === 'teilweise' ? 'nur teilweise kursiv' : 'nicht kursiv' });
+            befunde.push({ fund: m[0], art: passend, problem: status === 'teilweise' ? 'nur teilweise kursiv' : 'nicht kursiv',
+                von: m.index, bis: m.index + m[0].length });
         }
     }
+    befunde.pos = pos;
     return befunde;
 }
 
@@ -265,15 +277,84 @@ function artnamenImKeywordKorrigierenVersprochen(keyword, zeitlimit = 2500) {
     }));
 }
 
-function artnamenFeldHtml(feldId) {
+// Inhalt eines Feldes: der lebende Body des WYSIWYG-Editors, sonst der Text
+// des Textfeldes. null, wenn es das Feld nicht gibt.
+function artnamenFeldQuelle(feldId) {
     const feld = document.getElementById(feldId);
     if (!feld) return null;
     const cke = document.getElementById('cke_' + feldId);
     const iframe = cke && cke.querySelector('iframe');
     if (iframe && iframe.contentDocument && iframe.contentDocument.body) {
-        return iframe.contentDocument.body.innerHTML || '';
+        return iframe.contentDocument.body;
     }
     return feld.value || '';
+}
+
+// Jede Änderung im Editor (Tippen, Kursiv-Knopf, Einfügen) löst nach kurzer
+// Ruhe eine neue Prüfung aus. Beobachtet wird der aktuelle Body: baut der
+// Editor ihn neu auf, bekommt der neue beim nächsten Durchgang einen eigenen
+// Beobachter.
+const ARTNAMEN_RUHE_MS = 400;
+const artnamenBeobachtet = new WeakSet();
+
+function artnamenBeobachten(body, neuPruefen) {
+    if (!body || !neuPruefen || artnamenBeobachtet.has(body)) return;
+    const Beobachter = (body.ownerDocument.defaultView && body.ownerDocument.defaultView.MutationObserver) || MutationObserver;
+    let uhr = null;
+    const beobachter = new Beobachter(() => {
+        clearTimeout(uhr);
+        uhr = setTimeout(neuPruefen, ARTNAMEN_RUHE_MS);
+    });
+    beobachter.observe(body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+    artnamenBeobachtet.add(body);
+}
+
+// --- Fundstellen im Editor einfärben ------------------------------------------
+// Über die Highlight-Schnittstelle des Browsers (CSS Custom Highlight API,
+// Firefox ab 140): sie färbt Textbereiche, ohne den Inhalt anzufassen. Der
+// Editor speichert also nichts davon mit. Ältere Browser: keine Färbung, die
+// Meldung in der Fehlerliste bleibt.
+const ARTNAMEN_HIGHLIGHT = 'dora-artname';
+const ARTNAMEN_HIGHLIGHT_CSS = '::highlight(' + ARTNAMEN_HIGHLIGHT + ') '
+    + '{ background-color: #ffcdd2; color: #000; }';
+
+function artnamenEinfaerben(body, befunde) {
+    try {
+        const doc = body && body.ownerDocument;
+        const win = doc && doc.defaultView;
+        if (!win || !win.CSS || !win.CSS.highlights) return false;
+        const pos = befunde.pos || [];
+
+        let st = doc.getElementById('dora-artname-style');
+        if (!st) {
+            st = doc.createElement('style');
+            st.id = 'dora-artname-style';
+            (doc.head || doc.documentElement).appendChild(st);
+        }
+        if (st.textContent !== ARTNAMEN_HIGHLIGHT_CSS) st.textContent = ARTNAMEN_HIGHLIGHT_CSS;
+
+        const bereiche = [];
+        befunde.forEach(b => {
+            if (b.von === undefined) return;
+            let a = b.von, e = b.bis - 1;
+            while (a <= e && !pos[a]) a++;
+            while (e >= a && !pos[e]) e--;
+            if (a > e) return;
+            const r = doc.createRange();
+            r.setStart(pos[a][0], pos[a][1]);
+            r.setEnd(pos[e][0], pos[e][1] + 1);
+            bereiche.push(r);
+        });
+
+        if (!bereiche.length) { win.CSS.highlights.delete(ARTNAMEN_HIGHLIGHT); return true; }
+        let h;
+        try { h = new win.Highlight(...bereiche); } catch (e) { h = new Highlight(...bereiche); }
+        win.CSS.highlights.set(ARTNAMEN_HIGHLIGHT, h);
+        return true;
+    } catch (e) {
+        console.warn('DORA Helper: Artnamen konnten nicht eingefärbt werden', e);
+        return false;
+    }
 }
 
 // Teil von validateForm: hängt Meldungen an errors an und markiert die Felder.
@@ -287,9 +368,13 @@ function pruefeArtnamen(errors, optionen) {
     artnamenNeuPruefen = neuPruefen || null;
     const zeigen = (befunde) => befunde.map(b => '„' + b.fund + '“ (' + b.problem + ')').join(', ');
 
-    const titelHtml = artnamenFeldHtml(titelId);
-    if (titelHtml) {
-        const befunde = artnamenInHtml(titelHtml);
+    const titelQuelle = artnamenFeldQuelle(titelId);
+    if (titelQuelle) {
+        const befunde = artnamenInHtml(titelQuelle);
+        if (typeof titelQuelle !== 'string') {
+            artnamenEinfaerben(titelQuelle, befunde);
+            artnamenBeobachten(titelQuelle, neuPruefen);
+        }
         if (befunde.length) {
             errors.push('<b>Title</b>: Artname kursiv setzen: ' + zeigen(befunde));
             markieren(document.getElementById(titelId), true, 'Artname kursiv setzen: ' + befunde.map(b => b.fund).join(', '));
@@ -297,9 +382,13 @@ function pruefeArtnamen(errors, optionen) {
     }
 
     const abstractEl = document.getElementById(abstractId);
-    const abstractHtml = artnamenFeldHtml(abstractId);
-    if (abstractEl && abstractHtml !== null) {
-        const befunde = artnamenInHtml(abstractHtml);
+    const abstractQuelle = artnamenFeldQuelle(abstractId);
+    if (abstractEl && abstractQuelle !== null) {
+        const befunde = artnamenInHtml(abstractQuelle);
+        if (typeof abstractQuelle !== 'string') {
+            artnamenEinfaerben(abstractQuelle, befunde);
+            artnamenBeobachten(abstractQuelle, neuPruefen);
+        }
         if (befunde.length) {
             errors.push('<b>Abstract</b>: Artname kursiv setzen: ' + zeigen(befunde));
             markieren(abstractEl, true, 'Artname kursiv setzen: ' + befunde.map(b => b.fund).join(', '));
