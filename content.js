@@ -1,5 +1,5 @@
 // content.js - Dora Lib4ri Helper
-// Version: 2.87
+// Version: 2.88
 
 let observerTimeout = null;
 let dragSrcEl = null;
