@@ -892,6 +892,20 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
 
+    // Artnamen-Pruefung: ist das Wortpaar ein Artname laut GBIF-Backbone?
+    if (request.action === "gbifArtname") {
+        const name = String(request.name || '').slice(0, 120);
+        fetch('https://api.gbif.org/v1/species/match?strict=true&name=' + encodeURIComponent(name))
+            .then(r => { if (!r.ok) throw new Error('GBIF ' + r.status); return r.json(); })
+            .then(j => {
+                const rang = ['SPECIES', 'SUBSPECIES', 'VARIETY', 'FORM'].includes(j.rank);
+                const istArt = j.matchType === 'EXACT' && rang && String(j.canonicalName || '').startsWith(name);
+                sendResponse({ success: true, istArt: istArt });
+            })
+            .catch(err => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+
     if (request.action === "searchAutocomplete") {
         fetchDoraAutocomplete(request.url)
             .then(data => sendResponse({ success: true, data: data }))
@@ -1002,13 +1016,24 @@ async function fetchMetadata(doi) {
         const scopusKey = storage.scopusApiKey;
 
         // 1. Initial Fetch: Unpaywall + Crossref + Scopus
+        // Mit Zeitlimit: haengt ein Dienst, soll die DOI-Box nicht ewig warten.
+        const mitFrist = (url, ms) => {
+            const abbruch = new AbortController();
+            const uhr = setTimeout(() => abbruch.abort(), ms);
+            return fetch(url, { signal: abbruch.signal })
+                .catch(() => ({ ok: false, status: 0, json: async () => ({}) }))
+                .finally(() => clearTimeout(uhr));
+        };
         const promises = [
-            fetch(`https://api.unpaywall.org/v2/${doi}?email=${email}`),
-            fetch(`https://api.crossref.org/works/${doi}`)
+            mitFrist(`https://api.unpaywall.org/v2/${doi}?email=${email}`, 15000),
+            mitFrist(`https://api.crossref.org/works/${doi}`, 20000)
         ];
 
         if (scopusKey) {
-            promises.push(fetchScopusMetadata(doi, scopusKey));
+            promises.push(Promise.race([
+                Promise.resolve(fetchScopusMetadata(doi, scopusKey)).catch(() => null),
+                new Promise(r => setTimeout(() => r(null), 20000))
+            ]));
         }
 
         const results = await Promise.all(promises);

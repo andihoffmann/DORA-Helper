@@ -67,6 +67,7 @@
         "pdf_abgleich.js",
         "journal_neu.js",
         "opf_pdf.js",
+        "artnamen.js",
         "content.js"
       ],
       "css": [

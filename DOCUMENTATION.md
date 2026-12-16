@@ -564,6 +564,14 @@ Replaces the standard keyword input with a sophisticated management tool.
 *   **Drag & Drop**: Easily reorder keywords for the final record.
 *   **Direct Sync**: Changes are instantly written back to the hidden DORA fields.
 
+#### Listen einfügen direkt am Feld
+Über den Feldern **Authors**, **Editors** (nur wenn das Formular sie hat) und
+**Keywords** steht je ein Knopf **📋 … als Liste einfügen**. Er klappt
+Eingabefeld, Trenner-Auswahl und Übernahme-Knopf auf; Autoren- und
+Editorenlisten werden in Namen zerlegt und in die Zeilen geschrieben, Keywords
+einzeln normalisiert. Früher lag das in einem schwebenden Kasten „Bulk Copy &
+Paste“, erreichbar über das Logo der DOI-Box — den gibt es nicht mehr.
+
 #### Schreibweise: DORAs eigener Bestand statt fester Liste
 Früher entschied allein eine Ausnahmeliste, was gross geschrieben wird — neue
 Schlagworte fielen durch und landeten klein. Jetzt greifen drei Stufen, in
@@ -593,6 +601,10 @@ dieser Reihenfolge:
     *   **Länder und Regionen** (ISO 3166 plus Grossräume), auch mehrwortig:
         `united kingdom` → `United Kingdom`, `south africa` → `South Africa`.
     *   Gebrüllte Exporte werden entschärft: `WATER QUALITY` → `water quality`.
+    *   **Artnamen** behalten die grosse Gattung: `salmo trutta` →
+        `Salmo trutta`. Das gilt nach allen anderen Stufen, auch gegen eine
+        kleingeschriebene Mehrheit in DORA; bestätigt wird über GBIF (siehe
+        Artnamen-Prüfung unter 8.).
     *   Alles andere bleibt klein — DORAs Konvention für Schlagworte.
 
 Im Keyword-Manager erscheint die Regelform sofort, die DORA-Form zieht nach,
@@ -623,6 +635,18 @@ The assistant validates form fields as you type, highlighting issues with a **re
     *   **Start Page**: Validates required status and `(pp.)` format.
     *   **Sentence Case Check**: Intelligence to detect unwanted Title Case in titles and names (English vs. German aware).
     *   **Author Validation**: Flags "nomatch" entries and missing affiliations.
+    *   **Artnamen** (`artnamen.js`): Wissenschaftliche Artnamen müssen in
+        **Titel und Abstract kursiv** stehen, auch abgekürzt („*P. abies*“), und
+        das Artepitheton ist klein („Cenococcum Geophilum“ wird gemeldet). In den
+        **Keywords** gilt Gattung gross, Artepitheton klein („salmo trutta“ →
+        „Salmo trutta“). Ob ein Wortpaar ein Artname ist, entscheidet das
+        GBIF-Artenverzeichnis (`api.gbif.org/v1/species/match`, exakter Treffer
+        auf Rang Art oder darunter); kursiv gesetzte Paare gelten ohne Nachfrage
+        als Artname. Antworten werden gespeichert (Arten 180 Tage, Fehlanzeigen
+        30 Tage, höchstens 5000 Paare), je Durchgang höchstens 60 Nachfragen.
+        Gesendet werden nur einzelne Wortpaare, nie ganze Titel oder Abstracts.
+        Titel und Abstract bekommen eine gepunktete Markierung, die Meldung steht
+        in der Fehlerliste. Nicht geprüft: Gattungsnamen allein, Trivialnamen.
 *   **PSI Affiliation Check**: Validates Group, Lab, and Division against historical data for the publication year.
 *   **Error Summary Panel**: A minimizable panel at the bottom right provides a "to-do list" of issues to fix before saving.
 

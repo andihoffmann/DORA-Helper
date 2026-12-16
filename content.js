@@ -388,12 +388,14 @@ function keywordRegeln(text) {
     const alsGanzes = GEO_NACH_KLEIN.get(sauber.toLowerCase());
     if (alsGanzes) return alsGanzes;
 
-    return sauber.split(' ').map(wort =>
+    const nachRegeln = sauber.split(' ').map(wort =>
         // Bindestrich-Verbindungen Teil fuer Teil (x-ray, SARS-CoV-2)
         wort.split(/(-|\/)/).map(teil =>
             (teil === '-' || teil === '/') ? teil : tokenSchreibweise(teil, geschrien)
         ).join('')
     ).join(' ');
+    // Artnamen: Gattung gross ("Salmo trutta") - soweit schon bei GBIF bestaetigt
+    return typeof artnamenImKeywordKorrigieren === 'function' ? artnamenImKeywordKorrigieren(nachRegeln) : nachRegeln;
 }
 
 // --- Hausschreibweise aus DORA (Solr) --------------------------------------
@@ -503,11 +505,18 @@ function formatKeywordSmart(text, callback) {
     if (!callback) return nachRegeln;
 
     const roh = (text || '').replace(/\s+/g, ' ').trim();
+    // Artnamen zuletzt: auch die DORA-Mehrheit schreibt sie oft klein ("salmo trutta")
+    const melde = (befund) => {
+        if (typeof artnamenImKeywordKorrigierenVersprochen !== 'function') { callback(befund); return; }
+        artnamenImKeywordKorrigierenVersprochen(befund.text, 1500).then(t => {
+            callback(t === befund.text ? befund : Object.assign({}, befund, { text: t, quelle: 'artname' }));
+        });
+    };
     keywordSchreibweiseAusDora(roh, (befund) => {
         if (befund && befund.form && befund.form !== nachRegeln) {
-            callback({ text: befund.form, quelle: 'dora', belege: befund.belege });
+            melde({ text: befund.form, quelle: 'dora', belege: befund.belege });
         } else {
-            callback({ text: nachRegeln, quelle: befund ? 'dora' : 'regel', belege: befund ? befund.belege : 0 });
+            melde({ text: nachRegeln, quelle: befund ? 'dora' : 'regel', belege: befund ? befund.belege : 0 });
         }
     });
     return nachRegeln;
@@ -2713,10 +2722,14 @@ function haengeHandbuchAn(li, feldBeschriftung, meldung) {
 }
 
 
+// Erst starten, wenn die ganze Datei geladen ist: weiter unten stehen
+// Konstanten (BULK_FELDER, kiDoiDaten ...), die der Start schon braucht.
+// Ein direkter Aufruf hier liefe in deren "noch nicht initialisiert"-Fehler
+// und braeche das ganze Skript ab.
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', startObserver);
 } else {
-    startObserver();
+    setTimeout(startObserver, 0);
 }
 
 function startObserver() {
@@ -2972,13 +2985,38 @@ function stelleBoxWiederHer(box) {
 
 // --- FETCHING ---
 function performFetch(doi) {
-    chrome.runtime.sendMessage({ action: "fetchData", doi: doi }, (response) => {
-        if (response && response.success) {
-            kiDoiDaten.set(doi.toLowerCase(), response.data);
-            renderResultBox(response.data);
-        }
-        else renderErrorBox(response ? response.error : "Verbindungsfehler");
-    });
+    // Kommt keine Antwort (Erweiterung neu geladen, Hintergrund haengt),
+    // soll die Box das sagen statt endlos "wird abgerufen" zu zeigen.
+    let beantwortet = false;
+    const wachhund = setTimeout(() => {
+        if (beantwortet) return;
+        renderErrorBox('Keine Antwort nach 45 s. Bitte die Seite neu laden (F5); '
+            + 'nach einem Update der Erweiterung ist das nötig.');
+    }, 45000);
+    try {
+        chrome.runtime.sendMessage({ action: "fetchData", doi: doi }, (response) => {
+            beantwortet = true;
+            clearTimeout(wachhund);
+            if (chrome.runtime.lastError) {
+                renderErrorBox('Erweiterung nicht erreichbar – Seite neu laden (F5).');
+                return;
+            }
+            try {
+                if (response && response.success) {
+                    kiDoiDaten.set(doi.toLowerCase(), response.data);
+                    renderResultBox(response.data);
+                }
+                else renderErrorBox(response ? response.error : "Verbindungsfehler");
+            } catch (e) {
+                console.error('DORA Helper: Ergebnisbox konnte nicht aufgebaut werden', e);
+                renderErrorBox('Ergebnisbox fehlgeschlagen: ' + e.message);
+            }
+        });
+    } catch (e) {
+        beantwortet = true;
+        clearTimeout(wachhund);
+        renderErrorBox('Erweiterung nicht erreichbar – Seite neu laden (F5).');
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2996,7 +3034,7 @@ let kiElemente = {};                 // "f12" -> Formularelement des letzten Lau
 const KI_THEMEN_AUSSCHLUSS = /neu erfassen|autorenobjekte/i;
 const KI_REGELN_MAX_ZEICHEN = 20000;   // je Feld, begrenzt Prompt und Kosten
 const KI_WERT_MAX_ZEICHEN = 3000;
-const KI_HILFSBEREICHE = '#dora-keyword-manager, #dora-funding-panel, #dora-bulk-data-tool, '
+const KI_HILFSBEREICHE = '#dora-keyword-manager, #dora-funding-panel, .dora-bulk-inline, '
     + '.dora-handbuch-kasten, .dora-action-container, #dora-haiku-popup, #dora-ki-panel';
 
 function kiSaubererText(text) {
@@ -4722,35 +4760,13 @@ function renderResultBox(data) {
     const oa = data.unpaywall;
     const meta = data.crossref;
 
-    // Hide the Bulk Data Tool by default when DOI results are shown
-    const bulkTool = document.getElementById('dora-bulk-data-tool');
-    if (bulkTool) {
-        bulkTool.style.display = 'none';
-        const b = bulkTool.querySelector('#dora-bulk-data-tool > div:nth-child(2)');
-        if (b) b.style.display = 'none';
-        const icon = document.getElementById('dora-bulk-toggle-icon');
-        if (icon) icon.textContent = '▼';
-        bulkTool.style.width = 'auto';
-    }
-
     let box = createFloatingBox();
     box.replaceChildren(); // Reset
     box.dataset.doraMinimiert = 'nein'; // Inhalt ist neu, Zustand kommt unten
 
     // 1. Steuerung: einklappen oder schliessen
     const kurzText = meta && meta.DOI ? `DORA Helper – ${meta.DOI}` : 'DORA Helper – Ergebnis';
-    box.appendChild(erzeugeBoxSteuerung(box, () => {
-        // Restore the Bulk Data Tool button so it's accessible without DOI box
-        const bulkTool = document.getElementById('dora-bulk-data-tool');
-        if (bulkTool) {
-            bulkTool.style.display = 'block';
-            const b = bulkTool.querySelector('#dora-bulk-data-tool > div:nth-child(2)');
-            if (b) b.style.display = 'none';
-            const icon = document.getElementById('dora-bulk-toggle-icon');
-            if (icon) icon.textContent = '▼';
-            bulkTool.style.width = 'auto';
-        }
-    }, kurzText));
+    box.appendChild(erzeugeBoxSteuerung(box, () => {}, kurzText));
 
     // 2. Header
     const header = createEl('div', 'dora-meta-header');
@@ -4758,17 +4774,11 @@ function renderResultBox(data) {
     // sonst unter das Minus- und Schliessen-Symbol.
     header.style.paddingRight = '46px';
 
-    // Logo (Clickable to toggle Bulk tool)
+    // Logo
     const logo = createEl('img');
     logo.id = 'dora-robot-logo';
     logo.src = chrome.runtime.getURL('icons/logo-48.png');
-    logo.style.cssText = 'float:left; width:24px; height:24px; margin-right:8px; cursor:pointer;';
-    logo.title = 'Klicken, um den Bulk Copy & Paste Assistenten anzuzeigen';
-    logo.addEventListener('click', () => {
-        if (typeof toggleBulkDataTool === 'function') {
-            toggleBulkDataTool();
-        }
-    });
+    logo.style.cssText = 'float:left; width:24px; height:24px; margin-right:8px;';
     header.appendChild(logo);
 
     // Title (Restored, smaller, stripped HTML)
@@ -5930,215 +5940,124 @@ function insertAtCursor(myField, myValue) {
 }
 
 // --- BULK DATA ENTRY TOOL ---
-function toggleBulkDataTool(forceState) {
-    const container = document.getElementById('dora-bulk-data-tool');
-    if (!container) return;
-    const body = container.querySelector('#dora-bulk-data-tool > div:nth-child(2)');
-    const icon = document.getElementById('dora-bulk-toggle-icon');
-    if (!body) return;
+// --- Bulk Copy & Paste direkt an den Feldern ---
+// Autoren, Editoren und Keywords bekommen je einen Knopf "Liste einfügen" über
+// dem Feld; er klappt Eingabefeld, Trenner-Auswahl und Übernahme-Knopf auf.
+// (Früher ein schwebender Kasten, erreichbar über das Logo der DOI-Box.)
+const BULK_TRENNER = {
+    personen: [
+        ['auto', 'Automatisch (Erraten)'], [';', 'Semikolon (;)'], [',', 'Komma (,)'],
+        ['\\n', 'Zeilenumbruch (Enter)'], ['and', 'And / &']
+    ],
+    keywords: [
+        ['auto', 'Automatisch (Erraten)'], [',', 'Komma (,)'], [';', 'Semikolon (;)'],
+        ['\\n', 'Zeilenumbruch (Enter)'], ['-', 'Strich (-)'], ['punkt', 'Punkt (·, •, cdot)']
+    ]
+};
 
-    // Check if it is currently expanded/open (body is displayed and container is visible)
-    const isCurrentlyHidden = container.style.display === 'none' || body.style.display === 'none';
-    const show = (forceState !== undefined) ? forceState : isCurrentlyHidden;
-
-    const hasDoiBox = !!document.getElementById('dora-result-box');
-
-    if (show) {
-        container.style.display = 'block';
-        body.style.display = 'block';
-        if (icon) icon.textContent = '▲';
-        container.style.width = '320px';
-        container.style.right = hasDoiBox ? '350px' : '20px';
-    } else {
-        if (hasDoiBox) {
-            container.style.display = 'none';
-        } else {
-            container.style.display = 'block';
-            body.style.display = 'none';
-            if (icon) icon.textContent = '▼';
-            container.style.width = 'auto';
-            container.style.right = '20px';
-        }
+const BULK_FELDER = [
+    {
+        art: 'author', container: () => document.querySelector('.form-item-authors'),
+        titel: '👥 Autoren als Liste einfügen', knopf: 'Autoren einfügen', trenner: 'personen',
+        beispiel: 'Beispiel: Müller, Thomas; Meier, Beat, Dr.; John Doe...',
+        ausfuehren: (text, sep) => processBulkAuthors(text, sep),
+        meldung: () => 'Erledigt!'
+    },
+    {
+        art: 'editor', container: () => document.querySelector('.form-item-host-editor'),
+        titel: '✍️ Editoren als Liste einfügen', knopf: 'Editoren einfügen', trenner: 'personen',
+        beispiel: 'Beispiel: Müller, Thomas; Meier, Beat (Eds.)',
+        ausfuehren: (text, sep) => processBulkEditors(text, sep),
+        meldung: (anzahl) => anzahl ? `${anzahl} eingefügt` : 'Keine Editorfelder gefunden'
+    },
+    {
+        art: 'keyword', container: () => findKeywordContainer(),
+        titel: '🏷️ Keywords als Liste einfügen', knopf: 'Keywords einfügen', trenner: 'keywords',
+        beispiel: 'Beispiel: Climate change, hydrology, water quality...',
+        ausfuehren: (text, sep) => processBulkKeywords(text, sep),
+        meldung: () => 'Erledigt!'
     }
-}
+];
 
 function injectBulkDataTool() {
-    if (document.getElementById('dora-bulk-data-tool')) {
-        // If it already exists, manage its visibility based on DOI box presence
-        const hasDoiBox = !!document.getElementById('dora-result-box');
-        const container = document.getElementById('dora-bulk-data-tool');
-        const body = container.querySelector('#dora-bulk-data-tool > div:nth-child(2)');
-        if (hasDoiBox && body && body.style.display === 'none') {
-            container.style.display = 'none';
-        } else {
-            container.style.right = hasDoiBox ? '350px' : '20px';
+    BULK_FELDER.forEach(feld => {
+        const container = feld.container();
+        if (!container || document.getElementById('dora-bulk-' + feld.art)) return;
+        // Vor dem Feld statt darin: Drupal ersetzt den Feldinhalt beim
+        // Hinzufügen von Zeilen per AJAX, der Block soll das überleben.
+        container.insertAdjacentElement('beforebegin', bulkBlockBauen(feld));
+    });
+}
+
+function bulkBlockBauen(feld) {
+    const block = createEl('div', 'dora-bulk-inline');
+    block.id = 'dora-bulk-' + feld.art;
+    block.style.cssText = 'margin: 6px 0; font-size: 13px; font-family: sans-serif;';
+
+    const umschalter = createEl('button', 'dora-helper-button', '📋 ' + feld.titel.replace(/^\S+\s/, '') + ' ▾');
+    umschalter.type = 'button';
+    umschalter.style.cssText = 'padding: 2px 8px; font-size: 0.85em;';
+
+    const koerper = createEl('div');
+    koerper.style.cssText = 'display: none; margin-top: 6px; padding: 10px; border: 1px solid #17a2b8; border-radius: 4px; background: #f8f9fa; max-width: 560px;';
+
+    const zeile = createEl('div');
+    zeile.style.cssText = 'display: flex; gap: 10px; margin-bottom: 5px; align-items: center;';
+    const lab = createEl('label', '', 'Trennen durch:');
+    lab.style.fontSize = '11px';
+    const auswahl = createEl('select');
+    auswahl.id = 'dora-bulk-' + feld.art + '-sep';
+    auswahl.style.cssText = 'font-size: 11px; padding: 2px;';
+    BULK_TRENNER[feld.trenner].forEach(([wert, text]) => {
+        const o = createEl('option', '', text); o.value = wert; auswahl.appendChild(o);
+    });
+    zeile.appendChild(lab); zeile.appendChild(auswahl);
+
+    const eingabe = createEl('textarea');
+    eingabe.id = 'dora-bulk-' + feld.art + '-text';
+    eingabe.placeholder = feld.beispiel;
+    eingabe.style.cssText = 'width: 100%; height: 60px; margin-bottom: 5px; padding: 5px; box-sizing: border-box;';
+
+    const fuss = createEl('div');
+    const los = createEl('button', 'form-submit', feld.knopf);
+    los.id = 'dora-bulk-' + feld.art + '-btn';
+    los.type = 'button';
+    los.style.cssText = 'padding: 4px 10px; background: #28a745; border-color: #28a745; color: white;';
+    const status = createEl('span');
+    status.id = 'dora-bulk-' + feld.art + '-status';
+    status.style.cssText = 'margin-left: 10px; color: green; font-weight: bold;';
+    fuss.appendChild(los); fuss.appendChild(status);
+
+    koerper.appendChild(zeile); koerper.appendChild(eingabe); koerper.appendChild(fuss);
+    block.appendChild(umschalter); block.appendChild(koerper);
+
+    umschalter.addEventListener('click', (e) => {
+        e.preventDefault();
+        const offen = koerper.style.display !== 'none';
+        koerper.style.display = offen ? 'none' : 'block';
+        umschalter.textContent = '📋 ' + feld.titel.replace(/^\S+\s/, '') + (offen ? ' ▾' : ' ▴');
+        if (!offen) eingabe.focus();
+    });
+
+    los.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const text = eingabe.value.trim();
+        if (!text) return;
+        const alt = los.textContent;
+        los.textContent = 'Verarbeite...';
+        los.disabled = true;
+        let ergebnis;
+        try {
+            ergebnis = await feld.ausfuehren(text, auswahl.value);
+        } finally {
+            los.textContent = alt;
+            los.disabled = false;
         }
-        return;
-    }
-
-    const authorContainer = document.querySelector('.form-item-authors');
-    if (!authorContainer) return;
-
-    const container = document.createElement('div');
-    container.id = 'dora-bulk-data-tool';
-
-    // Hide initially if DOI box is active, slide to 20px or 350px
-    const hasDoiBox = !!document.getElementById('dora-result-box');
-    container.style.cssText = 'position: fixed; right: ' + (hasDoiBox ? '350px' : '20px') + '; top: 110px; width: auto; z-index: 9999; margin: 15px 0; border: 1px solid #17a2b8; border-radius: 4px; background: #f8f9fa; font-size: 13px; font-family: sans-serif; box-shadow: 0 4px 6px rgba(0,0,0,0.2); transition: width 0.2s ease, right 0.2s ease;';
-    if (hasDoiBox) {
-        container.style.display = 'none';
-    } else {
-        container.style.display = 'block';
-    }
-
-    const header = document.createElement('div');
-    header.style.cssText = 'padding: 8px 12px; background: #17a2b8; color: #fff; cursor: pointer; font-weight: bold; display: flex; justify-content: space-between; align-items: center; border-radius: 3px; gap: 10px; white-space: nowrap;';
-    header.innerHTML = `<span>🚀 Bulk Copy & Paste</span><span id="dora-bulk-toggle-icon">▼</span>`;
-
-    const body = document.createElement('div');
-    body.style.cssText = 'padding: 15px; display: none;';
-
-    header.addEventListener('click', () => {
-        toggleBulkDataTool();
+        status.textContent = feld.meldung(ergebnis);
+        eingabe.value = '';
+        setTimeout(() => { status.textContent = ''; }, 3000);
     });
-
-    // Authors Section
-    const authorSec = document.createElement('div');
-    authorSec.style.cssText = 'margin-bottom: 20px;';
-    authorSec.innerHTML = `
-        <div style="font-weight: bold; margin-bottom: 5px;">👥 Autoren Bulk-Input</div>
-        <div style="display: flex; gap: 10px; margin-bottom: 5px; align-items: center;">
-            <label style="font-size: 11px;">Trennen durch:</label>
-            <select id="dora-bulk-author-sep" style="font-size: 11px; padding: 2px;">
-                <option value="auto">Automatisch (Erraten)</option>
-                <option value=";">Semikolon (;)</option>
-                <option value=",">Komma (,)</option>
-                <option value="\\n">Zeilenumbruch (Enter)</option>
-                <option value="and">And / &</option>
-            </select>
-        </div>
-        <textarea id="dora-bulk-author-text" placeholder="Beispiel: Müller, Thomas; Meier, Beat, Dr.; John Doe..." style="width: 100%; height: 60px; margin-bottom: 5px; padding: 5px; box-sizing: border-box;"></textarea>
-        <div>
-            <button id="dora-bulk-author-btn" type="button" class="form-submit" style="padding: 4px 10px; background: #28a745; border-color: #28a745; color: white;">Autoren einfügen</button>
-            <span id="dora-bulk-author-status" style="margin-left: 10px; color: green; font-weight: bold;"></span>
-        </div>
-    `;
-
-    // Editors Section (nur wenn das Formular Editorfelder hat, z.B. Buchkapitel)
-    const hatEditoren = !!document.querySelector('.form-item-host-editor');
-    const editorSec = document.createElement('div');
-    editorSec.style.cssText = 'margin-bottom: 20px;';
-    editorSec.innerHTML = `
-        <div style="font-weight: bold; margin-bottom: 5px;">✍️ Editoren Bulk-Input</div>
-        <div style="display: flex; gap: 10px; margin-bottom: 5px; align-items: center;">
-            <label style="font-size: 11px;">Trennen durch:</label>
-            <select id="dora-bulk-editor-sep" style="font-size: 11px; padding: 2px;">
-                <option value="auto">Automatisch (Erraten)</option>
-                <option value=";">Semikolon (;)</option>
-                <option value=",">Komma (,)</option>
-                <option value="\\n">Zeilenumbruch (Enter)</option>
-                <option value="and">And / &</option>
-            </select>
-        </div>
-        <textarea id="dora-bulk-editor-text" placeholder="Beispiel: Müller, Thomas; Meier, Beat (Eds.)" style="width: 100%; height: 60px; margin-bottom: 5px; padding: 5px; box-sizing: border-box;"></textarea>
-        <div>
-            <button id="dora-bulk-editor-btn" type="button" class="form-submit" style="padding: 4px 10px; background: #28a745; border-color: #28a745; color: white;">Editoren einfügen</button>
-            <span id="dora-bulk-editor-status" style="margin-left: 10px; color: green; font-weight: bold;"></span>
-        </div>
-    `;
-
-    // Keywords Section
-    const keywordSec = document.createElement('div');
-    keywordSec.innerHTML = `
-        <div style="font-weight: bold; margin-bottom: 5px;">🏷️ Keywords Bulk-Input</div>
-        <div style="display: flex; gap: 10px; margin-bottom: 5px; align-items: center;">
-            <label style="font-size: 11px;">Trennen durch:</label>
-            <select id="dora-bulk-keyword-sep" style="font-size: 11px; padding: 2px;">
-                <option value="auto">Automatisch (Erraten)</option>
-                <option value=",">Komma (,)</option>
-                <option value=";">Semikolon (;)</option>
-                <option value="\\n">Zeilenumbruch (Enter)</option>
-                <option value="-">Strich (-)</option>
-                <option value="punkt">Punkt (·, •, cdot)</option>
-            </select>
-        </div>
-        <textarea id="dora-bulk-keyword-text" placeholder="Beispiel: Climate change, hydrology, water quality..." style="width: 100%; height: 60px; margin-bottom: 5px; padding: 5px; box-sizing: border-box;"></textarea>
-        <div>
-            <button id="dora-bulk-keyword-btn" type="button" class="form-submit" style="padding: 4px 10px; background: #28a745; border-color: #28a745; color: white;">Keywords einfügen</button>
-            <span id="dora-bulk-keyword-status" style="margin-left: 10px; color: green; font-weight: bold;"></span>
-        </div>
-    `;
-
-    body.appendChild(authorSec);
-    if (hatEditoren) body.appendChild(editorSec);
-    body.appendChild(keywordSec);
-    container.appendChild(header);
-    container.appendChild(body);
-
-    document.body.appendChild(container);
-
-    document.getElementById('dora-bulk-author-btn').addEventListener('click', async (e) => {
-        e.preventDefault();
-        const text = document.getElementById('dora-bulk-author-text').value.trim();
-        const sep = document.getElementById('dora-bulk-author-sep').value;
-        if (!text) return;
-
-        const btn = document.getElementById('dora-bulk-author-btn');
-        const oldText = btn.textContent;
-        btn.textContent = "Verarbeite...";
-        btn.disabled = true;
-
-        await processBulkAuthors(text, sep);
-
-        btn.textContent = oldText;
-        btn.disabled = false;
-        const status = document.getElementById('dora-bulk-author-status');
-        status.textContent = "Erledigt!";
-        document.getElementById('dora-bulk-author-text').value = '';
-        setTimeout(() => status.textContent = "", 3000);
-    });
-
-    if (hatEditoren) document.getElementById('dora-bulk-editor-btn').addEventListener('click', async (e) => {
-        e.preventDefault();
-        const text = document.getElementById('dora-bulk-editor-text').value.trim();
-        const sep = document.getElementById('dora-bulk-editor-sep').value;
-        if (!text) return;
-
-        const btn = document.getElementById('dora-bulk-editor-btn');
-        const oldText = btn.textContent;
-        btn.textContent = "Verarbeite...";
-        btn.disabled = true;
-
-        const anzahl = await processBulkEditors(text, sep);
-
-        btn.textContent = oldText;
-        btn.disabled = false;
-        const status = document.getElementById('dora-bulk-editor-status');
-        status.textContent = anzahl ? `${anzahl} eingefügt` : "Keine Editorfelder gefunden";
-        document.getElementById('dora-bulk-editor-text').value = '';
-        setTimeout(() => status.textContent = "", 3000);
-    });
-
-    document.getElementById('dora-bulk-keyword-btn').addEventListener('click', async (e) => {
-        e.preventDefault();
-        const text = document.getElementById('dora-bulk-keyword-text').value.trim();
-        const sep = document.getElementById('dora-bulk-keyword-sep').value;
-        if (!text) return;
-
-        const btn = document.getElementById('dora-bulk-keyword-btn');
-        const oldText = btn.textContent;
-        btn.textContent = "Verarbeite...";
-        btn.disabled = true;
-
-        await processBulkKeywords(text, sep);
-
-        btn.textContent = oldText;
-        btn.disabled = false;
-        const status = document.getElementById('dora-bulk-keyword-status');
-        status.textContent = "Erledigt!";
-        document.getElementById('dora-bulk-keyword-text').value = '';
-        setTimeout(() => status.textContent = "", 3000);
-    });
+    return block;
 }
 
 // Namensliste zerlegen ("Mueller, Thomas; John Doe ...") - fuer Autoren und Editoren
@@ -7332,6 +7251,22 @@ function validateForm() {
     // Rule 4: Author Table Validation (including PSI Affiliation check)
     const pubYear = pubYearEl ? pubYearEl.value.trim() : null;
     regel('Autorenzeilen', () => validateAuthorRows(errors, pubYear));
+
+    // Rule 5: Artnamen kursiv (Titel, Abstract) und richtig geschrieben (Keywords).
+    // Laeuft nach der Sentence-case-Pruefung, die das Titelfeld zuruecksetzt;
+    // beim Titel wird deshalb nur markiert, nie entmarkiert.
+    if (!istJournalObjekt && typeof pruefeArtnamen === 'function') {
+        regel('Artnamen', () => {
+            attachListener(document.getElementById(ABSTRACT_FELD_ID));
+            pruefeArtnamen(errors, {
+                titelId: TITEL_FELD_ID,
+                abstractId: ABSTRACT_FELD_ID,
+                keywordContainer: findKeywordContainer(),
+                markieren: (el, fehler, text) => { if (el) markError(el, fehler, text || '', true); },
+                neuPruefen: validateForm
+            });
+        });
+    }
 
     // Render Summary - immer, damit nie ein veralteter Stand stehen bleibt
     renderErrorSummary(errors);
