@@ -46,6 +46,21 @@ const ARTNAMEN_KEIN_EPITHETON = new Set(('and are was were the for with from tha
 const ARTNAME_RE = /\b([A-Z][a-z]{2,})\s+([a-z][a-z-]{2,})\b/g;
 const ARTNAME_KURZ_RE = /\b([A-Z])\.\s?([a-z][a-z-]{2,})\b/g;
 
+// Alle Wortpaare, auch überlappende: nach einem Treffer beginnt die Suche beim
+// zweiten Wort neu. Sonst verschluckt ein vorangestelltes Wort die Gattung
+// ("invasive salmo trutta" -> nur "invasive salmo" geprüft, "trutta" allein).
+function artnamenPaare(muster, text) {
+    const re = new RegExp(muster.source, muster.flags.includes('g') ? muster.flags : muster.flags + 'g');
+    const treffer = [];
+    let m;
+    while ((m = re.exec(text || ''))) {
+        treffer.push(m);
+        const zweites = m[0].lastIndexOf(m[2]);
+        re.lastIndex = m.index + (zweites > 0 ? zweites : m[0].length);
+    }
+    return treffer;
+}
+
 function artnamenAblageLaden() {
     if (artnamenAblageGeladen) return Promise.resolve();
     if (artnamenAblageLaedt) return artnamenAblageLaedt;
@@ -187,8 +202,7 @@ function artnamenInHtml(quelle) {
     const bestaetigt = new Set();
     let m;
 
-    ARTNAME_RE.lastIndex = 0;
-    while ((m = ARTNAME_RE.exec(text))) {
+    for (m of artnamenPaare(ARTNAME_RE, text)) {
         const [fund, gattung, epitheton] = m;
         const status = artnamenKursivStatus(kursiv, text, m.index, m.index + fund.length);
         const name = gattung + ' ' + epitheton;
@@ -204,7 +218,7 @@ function artnamenInHtml(quelle) {
 
     // Gross geschriebenes Artepitheton ("Cenococcum Geophilum")
     const gross = /\b([A-Z][a-z]{2,})\s+([A-Z][a-z]{2,})\b/g;
-    while ((m = gross.exec(text))) {
+    for (m of artnamenPaare(gross, text)) {
         const name = m[1] + ' ' + m[2].toLowerCase();
         if (!artnamenKandidat(m[1], m[2].toLowerCase())) continue;
         const istArt = artnameBekannt(name);
@@ -232,8 +246,7 @@ function artnamenInHtml(quelle) {
 function artnamenInKeyword(keyword) {
     const befunde = [];
     const re = /\b([A-Za-z][a-z]{2,})\s+([A-Za-z][a-z-]{2,})\b/g;
-    let m;
-    while ((m = re.exec(keyword || ''))) {
+    for (const m of artnamenPaare(re, keyword)) {
         const gattung = m[1][0].toUpperCase() + m[1].slice(1);
         const epitheton = m[2].toLowerCase();
         if (m[1] === gattung && m[2] === epitheton) continue;        // schon richtig
@@ -249,10 +262,20 @@ function artnamenInKeyword(keyword) {
 // Keyword-Schreibweise: bekannte Artnamen mit grosser Gattung zurückgeben.
 // Läuft nach den Keyword-Regeln, die jedes Wort klein schreiben.
 function artnamenImKeywordKorrigieren(keyword) {
-    return (keyword || '').replace(/\b([a-z][a-z]{2,})\s+([a-z][a-z-]{2,})\b/g, (ganz, g, e) => {
-        const name = g[0].toUpperCase() + g.slice(1) + ' ' + e;
-        return artnameBekannt(name) === true ? name : ganz;
+    let text = keyword || '';
+    let bisher = -1;
+    // von hinten ersetzen, damit die Positionen davor stimmen; überlappende
+    // Paare: das jeweils zuerst bestätigte gewinnt
+    const treffer = artnamenPaare(/\b([a-z][a-z]{2,})\s+([a-z][a-z-]{2,})\b/g, text).filter(m => {
+        const name = m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2];
+        if (m.index <= bisher || artnameBekannt(name) !== true) return false;
+        bisher = m.index + m[0].length - 1;
+        return true;
     });
+    treffer.reverse().forEach(m => {
+        text = text.slice(0, m.index) + m[1][0].toUpperCase() + m[0].slice(1) + text.slice(m.index + m[0].length);
+    });
+    return text;
 }
 
 // Dasselbe mit Nachfrage bei GBIF (für das Bulk-Einfügen, das ohnehin wartet)
@@ -260,8 +283,7 @@ function artnamenImKeywordKorrigierenVersprochen(keyword, zeitlimit = 2500) {
     return artnamenAblageLaden().then(() => new Promise(erfuellen => {
         const namen = [];
         const re = /\b([a-z][a-z]{2,})\s+([a-z][a-z-]{2,})\b/g;
-        let m;
-        while ((m = re.exec(keyword || ''))) {
+        for (const m of artnamenPaare(re, keyword)) {
             const name = m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2];
             if (artnamenKandidat(name.split(' ')[0], m[2]) && artnameBekannt(name) === undefined) namen.push(name);
         }
