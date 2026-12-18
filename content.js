@@ -1,6 +1,22 @@
 // content.js - Dora Lib4ri Helper
 // Version: 2.89
 
+// Debug-Ausgaben: console.log nur, wenn in den Einstellungen "Debug-Ausgaben"
+// eingeschaltet ist (Abschnitt "Fehlersuche"). Warnungen und Fehler bleiben.
+// var statt let: dhLog darf schon vor dieser Zeile aufgerufen werden.
+var dhDebug = false;
+try {
+    chrome.storage.local.get({ debugLogs: false }, r => { dhDebug = Boolean(r && r.debugLogs); });
+    if (chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((aenderungen, bereich) => {
+            if (bereich === 'local' && aenderungen.debugLogs) dhDebug = Boolean(aenderungen.debugLogs.newValue);
+        });
+    }
+} catch (e) { /* ohne Speicherzugriff bleibt Debug aus */ }
+function dhLog(...args) {
+    if (dhDebug) console.log(...args);
+}
+
 let observerTimeout = null;
 let dragSrcEl = null;
 let lastAutoFetchedDoi = "";
@@ -2726,7 +2742,7 @@ function startObserver() {
     // Formular von aussen gesteuert. Ohne das baut jede Kopie hier eine
     // Ergebnisbox, holt die DOI und zieht womoeglich ein Fenster auf.
     if (istStillerRahmen()) {
-        console.log('DORA Helper: stiller Rahmen des Stapellaufs - keine Oberflaeche.');
+        dhLog('DORA Helper: stiller Rahmen des Stapellaufs - keine Oberflaeche.');
         return;
     }
 
@@ -3419,7 +3435,7 @@ async function handlePdfUrl(url, triggerBtn = null, localPath = null) {
     try {
         // Strategy: Use new tab-based method for all URLs (including blob:)
         if (url && !localPath) {
-            console.log('Requesting background script to fetch PDF via tab:', url);
+            dhLog('Requesting background script to fetch PDF via tab:', url);
 
             chrome.runtime.sendMessage({
                 action: "analyzePdfViaTab",
@@ -4712,7 +4728,7 @@ function fillFormFromPdfData(data) {
                 msg += `- ${data.keywords.length} Keywords hinzugefügt.\n`;
             }
         } else {
-            console.log("Keywords found but Manager not ready:", data.keywords);
+            dhLog("Keywords found but Manager not ready:", data.keywords);
         }
     }
 
@@ -5209,7 +5225,7 @@ async function addMissingRows(containerRef, requiredCount) {
         // 2. CHECK COUNT
         const currentRows = container.querySelectorAll(rowSelector).length;
         if (currentRows >= requiredCount) {
-            console.log("DORA Helper: All rows present (" + currentRows + ")");
+            dhLog("DORA Helper: All rows present (" + currentRows + ")");
             return; // Done!
         }
 
@@ -5225,7 +5241,7 @@ async function addMissingRows(containerRef, requiredCount) {
             return;
         }
 
-        console.log(`DORA Helper: Adding row... (${currentRows} -> ${requiredCount})`);
+        dhLog(`DORA Helper: Adding row... (${currentRows} -> ${requiredCount})`);
 
         // 4. CLICK (Mousedown for Drupal)
         addButton.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
@@ -5480,7 +5496,7 @@ async function fillBookChapterMetadata(meta) {
     if (scopusAntwort.fehler) console.warn('DORA Helper: Scopus-Buchkapitel nicht verfügbar:', scopusAntwort.fehler);
     const daten = buchkapitelZusammenfuehren(scopusAntwort.daten || null, crossrefAlsBuchkapitel(meta));
     await ergaenzeBuchEditoren(daten, meta.DOI || '');
-    console.log('DORA Helper: Buchkapitel-Import', { eid, quelle: daten.quelle, daten });
+    dhLog('DORA Helper: Buchkapitel-Import', { eid, quelle: daten.quelle, daten });
 
     await trageBuchkapitelEin(daten);
 
@@ -5585,7 +5601,7 @@ function injectScopusEidImportButton() {
             if (antwort.fehler) throw new Error(antwort.fehler);
             const daten = { ...antwort.daten, serienUnsicher: false };
             await ergaenzeBuchEditoren(daten, '');
-            console.log('DORA Helper: Buchkapitel-Import über EID', { eid, daten });
+            dhLog('DORA Helper: Buchkapitel-Import über EID', { eid, daten });
             await trageBuchkapitelEin(daten);
 
             const hinweise = [];
@@ -6279,7 +6295,7 @@ function injectDoraAutocompletes() {
         if (!input || input.dataset.doraAutocompleteAttached) return;
         if (input.tagName !== 'INPUT' && input.tagName !== 'TEXTAREA') return;
 
-        console.log('DORA Helper: Attaching custom autocomplete to', field.id);
+        dhLog('DORA Helper: Attaching custom autocomplete to', field.id);
         input.dataset.doraAutocompleteAttached = "true";
         attachCustomAutocomplete(input, field);
     });
@@ -6324,7 +6340,7 @@ function attachCustomAutocomplete(inputEl, field) {
 
     inputEl.addEventListener('input', () => {
         const query = inputEl.value.trim();
-        console.log('DORA Helper: Autocomplete input event', { fieldId: field.id, query, queryLength: query.length });
+        dhLog('DORA Helper: Autocomplete input event', { fieldId: field.id, query, queryLength: query.length });
         if (query.length < 3) {
             dropdown.style.display = 'none';
             dropdown.replaceChildren();
@@ -6333,9 +6349,9 @@ function attachCustomAutocomplete(inputEl, field) {
 
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
-            console.log('DORA Helper: Triggering fetch for', field.id);
+            dhLog('DORA Helper: Triggering fetch for', field.id);
             fetchSolrSuggestions(field.solrField, query, (results) => {
-                console.log('DORA Helper: Got results for', field.id, ':', results.length, 'items');
+                dhLog('DORA Helper: Got results for', field.id, ':', results.length, 'items');
                 dropdown.replaceChildren();
                 selectedIndex = -1;
 
@@ -6429,17 +6445,17 @@ function updateSelection(items, index) {
 function fetchSolrSuggestions(solrField, query, callback) {
     const solrUrl = `http://lib-dora-prod1.emp-eaw.ch:8080/solr/collection1/select?q=*:*&rows=0&facet=true&facet.limit=15&wt=json&facet.field=${solrField}&facet.prefix=${encodeURIComponent(query)}&_=${Date.now()}`;
 
-    console.log('DORA Helper: Fetching Solr suggestions', { solrField, query, solrUrl });
+    dhLog('DORA Helper: Fetching Solr suggestions', { solrField, query, solrUrl });
 
     chrome.runtime.sendMessage({
         action: "searchAutocomplete",
         url: solrUrl
     }, (response) => {
-        console.log('DORA Helper: Solr response', response);
+        dhLog('DORA Helper: Solr response', response);
         if (response && response.success && response.data) {
             const facetFields = response.data.facet_counts?.facet_fields;
             const facetData = facetFields ? facetFields[solrField] : null;
-            console.log('DORA Helper: facetData for', solrField, ':', facetData);
+            dhLog('DORA Helper: facetData for', solrField, ':', facetData);
 
             if (facetData && Array.isArray(facetData)) {
                 // Solr returns [Value1, Count1, Value2, Count2, ...]
@@ -7402,10 +7418,10 @@ function validateAuthorRows(errors, pubYear) {
                             const lastname = familyInput.value.trim();
                             const firstname = givenInput ? givenInput.value.trim() : "";
 
-                            console.log(`Checking affiliation for: ${lastname}, ${firstname} (${pubYear})`);
+                            dhLog(`Checking affiliation for: ${lastname}, ${firstname} (${pubYear})`);
 
                         const personData = findPersonAffiliation(lastname, firstname, pubYear, nameVal);
-                        console.log("Person Data:", personData);
+                        dhLog("Person Data:", personData);
 
                         if (personData) {
                             if (personData.year) {
@@ -7451,14 +7467,14 @@ function validateAuthorRows(errors, pubYear) {
 
                             } else {
                                 // Person found but not for this year
-                                console.log("Person found but not for year " + pubYear);
+                                dhLog("Person found but not for year " + pubYear);
                                 if (groupInput && !unlinkedFields.has(groupInput)) clearStammdatenError(groupInput);
                                 if (labInput && !unlinkedFields.has(labInput)) clearStammdatenError(labInput);
                                 if (divisionInput && !unlinkedFields.has(divisionInput)) clearStammdatenError(divisionInput);
                             }
                         } else {
                             // Person not found in DB
-                            console.log("Person not found in DB");
+                            dhLog("Person not found in DB");
 
                             const currentYear = new Date().getFullYear();
                             const pYear = parseInt(pubYear, 10);
@@ -7804,7 +7820,7 @@ function handbuchSymbolAlarm(el, istFehler, meldung) {
 // --- CONFERENCE AUTO-FILL ---
 // --- CONFERENCE AUTO-FILL ---
 function fetchConferenceDetails(confName) {
-    console.log("DORA Helper: Fetching details for conference:", confName);
+    dhLog("DORA Helper: Fetching details for conference:", confName);
     // Escape quotes in Solr query
     const safeName = confName.replace(/"/g, '\\"');
 
@@ -7840,7 +7856,7 @@ function fetchConferenceDetails(confName) {
         const docs = response.data.response?.docs || [];
         const varianten = gruppiereKonferenzVarianten(docs.map(prepareConferenceData));
         if (varianten.length === 0) {
-            console.log("DORA Helper: No conference details found for", confName);
+            dhLog("DORA Helper: No conference details found for", confName);
             return;
         }
         showConferenceConfirmation(varianten, (selectedData) => {
@@ -7962,7 +7978,7 @@ function prepareConferenceData(doc) {
 }
 
 async function applyConferenceData(data) {
-    console.log("DORA Helper: Applying conference data", data);
+    dhLog("DORA Helper: Applying conference data", data);
     let msg = "Konferenz-Daten übernommen:\n";
     let hasChanges = false;
 
@@ -8082,7 +8098,7 @@ function showConferenceConfirmation(varianten, onConfirm) {
     let data = varianten[0].data;
     // 0. Deduplication: Check if modal already exists
     if (document.querySelector('.dora-modal-overlay')) {
-        console.log("DORA Helper: Modal already open, skipping.");
+        dhLog("DORA Helper: Modal already open, skipping.");
         return;
     }
 
@@ -8278,10 +8294,10 @@ function initPdfLicenseChecker() {
     // Only run if there are PDF document-version selects
     const versionSelects = document.querySelectorAll('select[id*="-document-version"]');
     if (versionSelects.length === 0) {
-        console.log("DORA-Helper: No PDF document-version dropdowns found on this page.");
+        dhLog("DORA-Helper: No PDF document-version dropdowns found on this page.");
         return;
     }
-    console.log(`DORA-Helper: Found ${versionSelects.length} PDF(s).`);
+    dhLog(`DORA-Helper: Found ${versionSelects.length} PDF(s).`);
 
     // Check if we are on the pdf management screen or ingest screen
     let objectIdMatch = window.location.href.match(/islandora\/object\/([^/]+)/);
@@ -8290,33 +8306,33 @@ function initPdfLicenseChecker() {
 
     let doi = sessionStorage.getItem('dora_helper_current_doi_' + decodedPidForStorage);
 
-    console.log(`DORA-Helper: initPdfLicenseChecker - Initial DOI: ${doi}, PID: ${pid}`);
+    dhLog(`DORA-Helper: initPdfLicenseChecker - Initial DOI: ${doi}, PID: ${pid}`);
 
     const checkLicenses = (resolvedDoi) => {
         if (!resolvedDoi) {
-            console.log("DORA-Helper: checkLicenses called with empty DOI.");
+            dhLog("DORA-Helper: checkLicenses called with empty DOI.");
             return;
         }
 
-        console.log(`DORA-Helper: checkLicenses running for DOI: ${resolvedDoi}`);
+        dhLog(`DORA-Helper: checkLicenses running for DOI: ${resolvedDoi}`);
 
         if (cachedCrossrefMapped && cachedCrossrefDoi === resolvedDoi) {
-            console.log(`DORA-Helper: Using cached Crossref license: ${cachedCrossrefMapped}`);
+            dhLog(`DORA-Helper: Using cached Crossref license: ${cachedCrossrefMapped}`);
             applyLicenseChecks(cachedCrossrefMapped, cachedCrossrefLicenseUrl);
             return;
         }
 
         cachedCrossrefDoi = resolvedDoi;
-        console.log(`DORA-Helper: Fetching Crossref data from background for DOI: ${resolvedDoi}`);
+        dhLog(`DORA-Helper: Fetching Crossref data from background for DOI: ${resolvedDoi}`);
         chrome.runtime.sendMessage({ action: "fetchData", doi: resolvedDoi }, (response) => {
-            console.log("DORA-Helper: Crossref background response:", response);
+            dhLog("DORA-Helper: Crossref background response:", response);
             if (response && response.success && response.data.crossrefLicense) {
                 cachedCrossrefLicenseUrl = response.data.crossrefLicense;
                 cachedCrossrefMapped = mapCrossrefLicenseToDora(cachedCrossrefLicenseUrl);
-                console.log(`DORA-Helper: Mapped Crossref License: ${cachedCrossrefMapped}`);
+                dhLog(`DORA-Helper: Mapped Crossref License: ${cachedCrossrefMapped}`);
                 applyLicenseChecks(cachedCrossrefMapped, cachedCrossrefLicenseUrl);
             } else {
-                console.log("DORA-Helper: No valid license found in Crossref response.");
+                dhLog("DORA-Helper: No valid license found in Crossref response.");
             }
         });
     };
@@ -8328,22 +8344,22 @@ function initPdfLicenseChecker() {
         !decodedPid.includes('external');
 
     if (doi) {
-        console.log(`DORA-Helper: Using DOI from sessionStorage: ${doi}`);
+        dhLog(`DORA-Helper: Using DOI from sessionStorage: ${doi}`);
         checkLicenses(doi);
         injectSupplementButtonsIntoUploadForm(doi);
     } else if (isPubPid) {
         // Fetch MODS to find DOI if not in sessionStorage
         const inst = window.location.pathname.split('/')[1] || 'psi';
         const modsUrl = `/${inst}/islandora/object/${pid}/datastream/MODS`;
-        console.log(`DORA-Helper: Fetching MODS XML from: ${modsUrl}`);
+        dhLog(`DORA-Helper: Fetching MODS XML from: ${modsUrl}`);
         fetch(modsUrl)
             .then(res => {
-                console.log(`DORA-Helper: MODS fetch status: ${res.status}`);
+                dhLog(`DORA-Helper: MODS fetch status: ${res.status}`);
                 return res.ok ? res.text() : null;
             })
             .then(xmlStr => {
                 if (!xmlStr) {
-                    console.log("DORA-Helper: MODS fetch returned empty string.");
+                    dhLog("DORA-Helper: MODS fetch returned empty string.");
                     return;
                 }
                 const parser = new DOMParser();
@@ -8351,17 +8367,17 @@ function initPdfLicenseChecker() {
                 const doiNodes = xmlDoc.querySelectorAll('identifier[type="doi"]');
                 if (doiNodes.length > 0) {
                     doi = doiNodes[0].textContent.trim();
-                    console.log(`DORA-Helper: Extracted DOI from MODS: ${doi}`);
+                    dhLog(`DORA-Helper: Extracted DOI from MODS: ${doi}`);
                     sessionStorage.setItem('dora_helper_current_doi_' + decodedPidForStorage, doi);
                     checkLicenses(doi);
                     injectSupplementButtonsIntoUploadForm(doi);
                 } else {
-                    console.log("DORA-Helper: No DOI identifier found in MODS XML.");
+                    dhLog("DORA-Helper: No DOI identifier found in MODS XML.");
                 }
             })
             .catch(e => console.error("DORA-Helper: Failed to fetch MODS for DOI.", e));
     } else {
-        console.log("DORA-Helper: No DOI available and PID conditions not met for MODS fetch.");
+        dhLog("DORA-Helper: No DOI available and PID conditions not met for MODS fetch.");
     }
 
     function evaluateLicenseForVersionSelect(vs, mappedCrossref, fullUrl) {
@@ -8377,7 +8393,7 @@ function initPdfLicenseChecker() {
 
         if (!ls) return;
 
-        console.log(`[DORA-Helper] Checking PDF ${baseId}. Version: ${vs.value}`);
+        dhLog(`[DORA-Helper] Checking PDF ${baseId}. Version: ${vs.value}`);
 
         const targetWrapper = (os || ls).closest('.form-item');
         if (!targetWrapper || !targetWrapper.parentNode) return;
@@ -8386,7 +8402,7 @@ function initPdfLicenseChecker() {
 
         if (vs.value.toLowerCase() === 'published version') {
             const selectedVal = (os && os.value) ? os.value : ls.value;
-            console.log(`[DORA-Helper] Selected License: ${selectedVal}, Crossref: ${mappedCrossref}`);
+            dhLog(`[DORA-Helper] Selected License: ${selectedVal}, Crossref: ${mappedCrossref}`);
 
             if (mappedCrossref && selectedVal !== mappedCrossref && !selectedVal.startsWith(mappedCrossref)) {
                 // Verlage mit bekannt veralteter Lizenzversion in Crossref (z.B. RSC: 3.0 statt 4.0):
@@ -8445,14 +8461,14 @@ function initPdfLicenseChecker() {
                 if (warningDiv.style.display !== 'flex') {
                     warningDiv.style.display = 'flex';
                 }
-                console.log(`[DORA-Helper] Warning shown for ${baseId}`);
+                dhLog(`[DORA-Helper] Warning shown for ${baseId}`);
             } else if (warningDiv) {
                 warningDiv.style.display = 'none';
-                console.log(`[DORA-Helper] Warning hidden (matched) for ${baseId}`);
+                dhLog(`[DORA-Helper] Warning hidden (matched) for ${baseId}`);
             }
         } else if (warningDiv) {
             warningDiv.style.display = 'none';
-            console.log(`[DORA-Helper] Warning hidden (not published version) for ${baseId}`);
+            dhLog(`[DORA-Helper] Warning hidden (not published version) for ${baseId}`);
         }
     }
 
@@ -9068,7 +9084,7 @@ function initBatchQcDashboard(pids) {
                 return;
             }
             pdfWindowBtn.textContent = '⚠ Adobe-Start fehlgeschlagen';
-            console.log('DORA Helper: Adobe-Öffnen fehlgeschlagen:',
+            dhLog('DORA Helper: Adobe-Öffnen fehlgeschlagen:',
                 (antwort && antwort.error) || (daten && daten.note) || 'unbekannt');
             setTimeout(() => pdfButtonBeschriftungSetzen(true), 4000);
         });
@@ -9135,7 +9151,7 @@ function initBatchQcDashboard(pids) {
             `;
             doc.head.appendChild(style);
         } catch (e) {
-            console.log('DORA Helper: PDF-Verwaltung nicht anpassbar:', e);
+            dhLog('DORA Helper: PDF-Verwaltung nicht anpassbar:', e);
         }
     }
 
@@ -10000,7 +10016,7 @@ function initBatchQcDashboard(pids) {
                 }
 
             } catch (e) {
-                console.log("Iframe cross-origin restriction or not ready:", e);
+                dhLog("Iframe cross-origin restriction or not ready:", e);
             }
         };
         // Form Iframe src set AFTER onload to ensure event triggers reliably!
@@ -10400,7 +10416,7 @@ async function applyFundingItem(item) {
     const written = Object.keys(results).filter(r => /^(ok|repaired)/.test(results[r]));
     const skipped = Object.keys(results).filter(r => results[r] === 'missing' || results[r] === 'no-option' || results[r] === 'rejected');
 
-    console.log('DORA Helper: Funding eingetragen', item.awardNumber, results);
+    dhLog('DORA Helper: Funding eingetragen', item.awardNumber, results);
 
     return { written, skipped, results, vocabulary: vocabulary };
 }
@@ -10589,7 +10605,7 @@ function injectFundingFormPanel() {
         if (!container) console.warn('DORA Helper: Funding-Panel - Funding-Bereich nicht gefunden (Selektoren: '
             + FUNDING_CONTAINER_SELECTORS.join(', ') + ')');
         else if (!doi) console.warn('DORA Helper: Funding-Panel - keine DOI im Formular gefunden.');
-        else console.log('DORA Helper: Funding-Panel wird eingehängt an', container);
+        else dhLog('DORA Helper: Funding-Panel wird eingehängt an', container);
     }
 
     if (!container || !doi) return;

@@ -599,8 +599,10 @@ function restoreOptions() {
     qcInitials: '',
     pdfOpenInAdobe: false,
     showPdfAnalysis: false,
-    autoDownloadPreview: true
+    autoDownloadPreview: true,
+    debugLogs: false
   }, function (items) {
+    if (document.getElementById('debugLogs')) document.getElementById('debugLogs').checked = items.debugLogs;
     if (document.getElementById('pdfOpenInAdobe')) document.getElementById('pdfOpenInAdobe').checked = items.pdfOpenInAdobe;
     if (document.getElementById('showPdfAnalysis')) document.getElementById('showPdfAnalysis').checked = items.showPdfAnalysis;
     if (document.getElementById('autoDownloadPreview')) document.getElementById('autoDownloadPreview').checked = items.autoDownloadPreview;
@@ -679,6 +681,14 @@ function savePdfMode() {
     pdfOpenInAdobe: inAdobe, showPdfAnalysis: analyseZeigen, autoDownloadPreview: autoDownload
   }, function () {
     showStatus('statusPdfMode');
+  });
+}
+
+// 6. Speichern Fehlersuche (Debug-Ausgaben in der Konsole)
+function saveDebug() {
+  const an = document.getElementById('debugLogs') ? document.getElementById('debugLogs').checked : false;
+  chrome.storage.local.set({ debugLogs: an }, function () {
+    showStatus('statusDebug');
   });
 }
 
@@ -761,5 +771,6 @@ document.addEventListener('DOMContentLoaded', () => {
   if (document.getElementById('saveKeywords')) document.getElementById('saveKeywords').addEventListener('click', saveKeywords);
   if (document.getElementById('saveBatchQc')) document.getElementById('saveBatchQc').addEventListener('click', saveBatchQc);
   if (document.getElementById('savePdfMode')) document.getElementById('savePdfMode').addEventListener('click', savePdfMode);
+  if (document.getElementById('saveDebug')) document.getElementById('saveDebug').addEventListener('click', saveDebug);
   if (document.getElementById('uploadPsiData')) document.getElementById('uploadPsiData').addEventListener('click', handlePsiDataUpload);
 });

@@ -1,5 +1,21 @@
 // background.js
 
+// Debug-Ausgaben: console.log nur, wenn in den Einstellungen "Debug-Ausgaben"
+// eingeschaltet ist (Abschnitt "Fehlersuche"). Warnungen und Fehler bleiben.
+// var statt let: dhLog darf schon vor dieser Zeile aufgerufen werden.
+var dhDebug = false;
+try {
+    chrome.storage.local.get({ debugLogs: false }, r => { dhDebug = Boolean(r && r.debugLogs); });
+    if (chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((aenderungen, bereich) => {
+            if (bereich === 'local' && aenderungen.debugLogs) dhDebug = Boolean(aenderungen.debugLogs.newValue);
+        });
+    }
+} catch (e) { /* ohne Speicherzugriff bleibt Debug aus */ }
+function dhLog(...args) {
+    if (dhDebug) console.log(...args);
+}
+
 let activeDoraTabId = null;
 let pdfReferrerMap = new Map(); // Speichert Referrer zu PDF-URLs
 let pdfTabMap = new Map(); // Speichert Tab-IDs zu PDF-URLs (wichtig für Blobs)
@@ -962,7 +978,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     const url = changeInfo.url || tab.url;
     // Reagiere auf .pdf UND blob: URLs (für PDF.js)
     if (activeDoraTabId && url && (url.toLowerCase().endsWith('.pdf') || url.startsWith('blob:'))) {
-        console.log(`PDF/Blob detected: ${url} in tab ${tabId}`);
+        dhLog(`PDF/Blob detected: ${url} in tab ${tabId}`);
         pdfTabMap.set(url, tabId); // Merke Tab-ID für spätere Injection
 
         chrome.tabs.sendMessage(activeDoraTabId, {
@@ -1656,7 +1672,7 @@ async function analyzePdf(dataUrl, institut) {
 }
 
 async function analyzePdfViaTab(pdfUrl, institut) {
-    console.log('analyzePdfViaTab called with:', pdfUrl);
+    dhLog('analyzePdfViaTab called with:', pdfUrl);
 
     try {
         const isBlob = pdfUrl.startsWith('blob:');
@@ -1674,7 +1690,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
             const tabId = pdfTabMap.get(pdfUrl);
             targetTab = existingTabs.find(t => t.id === tabId);
             if (targetTab) {
-                console.log('Found blob tab via pdfTabMap:', targetTab.id);
+                dhLog('Found blob tab via pdfTabMap:', targetTab.id);
             }
         }
 
@@ -1683,7 +1699,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
             const blobOrigin = pdfUrl.split('/').slice(0, 3).join('/');
             targetTab = existingTabs.find(t => t.url && t.url.startsWith(blobOrigin));
             if (targetTab) {
-                console.log('Found blob tab via origin match:', targetTab.id);
+                dhLog('Found blob tab via origin match:', targetTab.id);
             }
         }
 
@@ -1695,7 +1711,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
             }
 
             // For regular URLs, create a new tab
-            console.log('Creating new tab for PDF:', pdfUrl);
+            dhLog('Creating new tab for PDF:', pdfUrl);
             shouldCloseTab = true; // Mark for closure
             targetTab = await chrome.tabs.create({
                 url: pdfUrl,
@@ -1722,10 +1738,10 @@ async function analyzePdfViaTab(pdfUrl, institut) {
             // Additional wait for PDF viewer to initialize
             await new Promise(resolve => setTimeout(resolve, 2000));
         } else {
-            console.log('Using existing tab:', targetTab.id);
+            dhLog('Using existing tab:', targetTab.id);
         }
 
-        console.log('Injecting script into tab:', targetTab.id);
+        dhLog('Injecting script into tab:', targetTab.id);
 
         // Inject script to fetch PDF from same origin
         // For blob URLs, we need access to PDFViewerApplication (MAIN world)
@@ -1769,11 +1785,11 @@ async function analyzePdfViaTab(pdfUrl, institut) {
 
                     // Strategy 1: For blob URLs or Firefox PDF viewer - use PDFViewerApplication
                     if (isBlobUrl || typeof window.PDFViewerApplication !== 'undefined') {
-                        console.log('Waiting for PDFViewerApplication...');
+                        dhLog('Waiting for PDFViewerApplication...');
                         const pdfViewerReady = await waitForPdfViewer();
 
                         if (pdfViewerReady && window.PDFViewerApplication && window.PDFViewerApplication.pdfDocument) {
-                            console.log('Using PDFViewerApplication.getData()');
+                            dhLog('Using PDFViewerApplication.getData()');
                             const data = await window.PDFViewerApplication.pdfDocument.getData();
                             blob = new Blob([data], { type: 'application/pdf' });
                         }
@@ -1781,7 +1797,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
 
                     // Strategy 2: Fetch the current URL (for regular PDF links)
                     if (!blob) {
-                        console.log('Fetching PDF from current URL');
+                        dhLog('Fetching PDF from current URL');
                         const response = await fetch(window.location.href, {
                             credentials: 'include',
                             cache: 'no-cache'
@@ -1789,7 +1805,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
 
                         if (response.ok) {
                             const contentType = response.headers.get('content-type');
-                            console.log('Response content-type:', contentType);
+                            dhLog('Response content-type:', contentType);
 
                             // Accept PDF or octet-stream
                             if (contentType && (contentType.includes('pdf') || contentType.includes('octet-stream'))) {
@@ -1802,7 +1818,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
                     }
 
                     if (blob && blob.size > 1000) {
-                        console.log('PDF fetched successfully, size:', blob.size);
+                        dhLog('PDF fetched successfully, size:', blob.size);
                         return await blobToDataURL(blob);
                     }
 
@@ -1817,7 +1833,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
 
         // Close the tab if we created it
         if (shouldCloseTab) {
-            console.log('Closing temporary tab');
+            dhLog('Closing temporary tab');
             try {
                 await chrome.tabs.remove(targetTab.id);
             } catch (e) {
@@ -1841,7 +1857,7 @@ async function analyzePdfViaTab(pdfUrl, institut) {
         }
 
         const dataUrl = result;
-        console.log('PDF extracted, sending to analyzer');
+        dhLog('PDF extracted, sending to analyzer');
 
         // Convert data URL back to blob and send to analyzer
         const blob = dataUrlZuBlob(dataUrl);
@@ -1876,19 +1892,19 @@ async function analyzePdfUrl(pdfUrl, institut) {
                 const tabs = await chrome.tabs.query({});
                 let targetTab = null;
 
-                console.log(`Looking for PDF tab. Total tabs: ${tabs.length}, PDF URL: ${pdfUrl}`);
+                dhLog(`Looking for PDF tab. Total tabs: ${tabs.length}, PDF URL: ${pdfUrl}`);
 
                 // Strategie 1: Bekannte Tab-ID aus onUpdated (Beste Methode für Blobs)
                 if (pdfTabMap.has(pdfUrl)) {
                     const id = pdfTabMap.get(pdfUrl);
                     targetTab = tabs.find(t => t.id === id);
-                    if (targetTab) console.log(`Found tab via pdfTabMap: ${targetTab.id}`);
+                    if (targetTab) dhLog(`Found tab via pdfTabMap: ${targetTab.id}`);
                 }
 
                 // Strategie 2: Exakter Match
                 if (!targetTab) {
                     targetTab = tabs.find(t => t.url === pdfUrl);
-                    if (targetTab) console.log(`Found tab via exact URL match: ${targetTab.id}`);
+                    if (targetTab) dhLog(`Found tab via exact URL match: ${targetTab.id}`);
                 }
 
                 // Strategie 3: Blob URL - match by origin
@@ -1896,7 +1912,7 @@ async function analyzePdfUrl(pdfUrl, institut) {
                     // Extract origin from blob URL
                     const blobOrigin = pdfUrl.split('/').slice(0, 3).join('/');
                     targetTab = tabs.find(t => t.url && t.url.startsWith('blob:') && t.url.startsWith(blobOrigin));
-                    if (targetTab) console.log(`Found tab via blob origin match: ${targetTab.id}`);
+                    if (targetTab) dhLog(`Found tab via blob origin match: ${targetTab.id}`);
                 }
 
                 // 3. Versuch: Suche über den Referrer (Wichtig für Elsevier/ScienceDirect)
@@ -1987,7 +2003,7 @@ async function analyzePdfUrl(pdfUrl, institut) {
                     if (validResult) {
                         const res = await fetch(validResult.result);
                         blob = await res.blob();
-                        console.log("PDF erfolgreich aus Tab-Kontext geladen.");
+                        dhLog("PDF erfolgreich aus Tab-Kontext geladen.");
                     }
                 }
             } catch (e) {
@@ -2054,7 +2070,7 @@ async function analyzePdfUrl(pdfUrl, institut) {
  */
 async function fetchDoraAutocomplete(url) {
     try {
-        console.log('Fetching DORA Autocomplete from:', url);
+        dhLog('Fetching DORA Autocomplete from:', url);
         const res = await fetch(url, {
             credentials: 'include',
             mode: 'cors',
@@ -2065,7 +2081,7 @@ async function fetchDoraAutocomplete(url) {
             throw new Error(`DORA Error: ${res.status} ${res.statusText}`);
         }
         const data = await res.json();
-        console.log('Autocomplete fetch successful');
+        dhLog('Autocomplete fetch successful');
         return data;
     } catch (e) {
         console.error("Autocomplete fetch error:", e);
