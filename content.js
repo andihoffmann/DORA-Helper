@@ -9175,6 +9175,19 @@ function initBatchQcDashboard(pids) {
                 const doc = middleIframe.contentDocument || middleIframe.contentWindow.document;
                 if (!doc) return;
 
+                // Zyklischer Abgleich fuer die gespiegelten QC-Felder. Der Timer laeuft
+                // im Hauptfenster; er stoppt, sobald der Rahmen eine andere Seite zeigt
+                // (naechster Datensatz), statt mit jedem Datensatz weitere Timer
+                // anzuhaeufen und die alte Seite im Speicher zu halten.
+                const qcSpiegelTimer = (abgleich) => {
+                    const id = setInterval(() => {
+                        let aktuell = null;
+                        try { aktuell = middleIframe.contentDocument; } catch (e) { /* mitten in der Navigation */ }
+                        if (!doc.defaultView || aktuell !== doc) { clearInterval(id); return; }
+                        abgleich();
+                    }, 250);
+                };
+
                 // Hide Drupal header/footer to save space
                 const header = doc.getElementById('header');
                 const footer = doc.getElementById('footer');
@@ -9770,14 +9783,14 @@ function initBatchQcDashboard(pids) {
                                 }
 
                                 // Periodischer Sync Original -> Gespiegelt
-                                setInterval(() => {
+                                qcSpiegelTimer(() => {
                                     const target = originalSelect || originalInput;
                                     if (target && myInput && doc.activeElement !== myInput) {
                                         if (myInput.value !== target.value) {
                                             myInput.value = target.value;
                                         }
                                     }
-                                }, 250);
+                                });
                             }
 
                             // Original-Feld sichtbar lassen und highlighten
@@ -9817,13 +9830,13 @@ function initBatchQcDashboard(pids) {
                                 });
 
                                 // Periodischer Sync Original -> Gespiegelt
-                                setInterval(() => {
+                                qcSpiegelTimer(() => {
                                     if (originalInitialsInput && myInitialsInput && doc.activeElement !== myInitialsInput) {
                                         if (myInitialsInput.value !== originalInitialsInput.value) {
                                             myInitialsInput.value = originalInitialsInput.value;
                                         }
                                     }
-                                }, 250);
+                                });
                             }
 
                             // Original-Feld sichtbar lassen und highlighten
