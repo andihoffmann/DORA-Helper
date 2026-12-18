@@ -1337,8 +1337,22 @@ function supplementVersionNachDateiname() {
         if (!ziel) return;
         vs.value = ziel.value;
         vs.dispatchEvent(new Event('change', { bubbles: true }));
-        vs.title = `Vom DORA Helper gesetzt: Der Dateiname «${name}» deutet auf Zusatzmaterial.`;
-        const hinweis = createEl('span', 'dora-supplement-version-hinweis', '📎 vom Helper gesetzt (Dateiname)');
+        // Supplements sind in der Regel oeffentlich: Verfuegbarkeit mitsetzen,
+        // aber nur vom DORA-Vorgabewert "Intranet" (bzw. leer) aus - eine
+        // bewusst gewaehlte Sperrfrist oder "Private" bleibt.
+        const basis = vs.id.replace(/-document-version$/, '');
+        const verfuegbar = document.getElementById(basis + '-availability');
+        let auchPublic = false;
+        if (verfuegbar && ['intranet', ''].includes((verfuegbar.value || '').trim().toLowerCase())
+            && Array.from(verfuegbar.options).some(o => o.value === 'public')) {
+            verfuegbar.value = 'public';
+            verfuegbar.dispatchEvent(new Event('change', { bubbles: true }));
+            auchPublic = true;
+        }
+        vs.title = `Vom DORA Helper gesetzt: Der Dateiname «${name}» deutet auf Zusatzmaterial`
+            + (auchPublic ? ' (Version und Verfügbarkeit «Public»).' : '.');
+        const hinweis = createEl('span', 'dora-supplement-version-hinweis',
+            '📎 vom Helper gesetzt (Dateiname)' + (auchPublic ? ' · Public' : ''));
         hinweis.title = vs.title;
         hinweis.style.cssText = 'margin-left:6px; font-size:11px; color:#2b6cb0;';
         vs.insertAdjacentElement('afterend', hinweis);
