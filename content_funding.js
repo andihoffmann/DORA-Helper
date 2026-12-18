@@ -1232,7 +1232,11 @@ const SUPPLEMENT_DATEINAMEN = [
 
 function istSupplementDateiname(name) {
     const n = String(name || '').trim().replace(/^.*[\\/]/, '');
-    return Boolean(n) && SUPPLEMENT_DATEINAMEN.some(re => re.test(n));
+    if (!n) return false;
+    // Drupal haengt bei schon vorhandenem Dateinamen "_1", "_2" ... an
+    // (...-mmc1_1.pdf); geprueft wird mit und ohne diesen Zusatz.
+    const ohneZaehler = n.replace(/_\d+(\.[a-z0-9]+)$/i, '$1');
+    return SUPPLEMENT_DATEINAMEN.some(re => re.test(n) || re.test(ohneZaehler));
 }
 
 // Dateiname zur Versionsauswahl: Legende des Datei-Fieldsets, sonst die
