@@ -481,6 +481,7 @@ function scanAndInject() {
     injectFundingFormPanel();
 
     validateForm();
+    try { pluploadNamenMerken(); } catch (e) { console.warn('DORA Helper: Upload-Namen', e); }
     initPdfLicenseChecker();
 }
 

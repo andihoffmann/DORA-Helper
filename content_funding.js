@@ -1241,7 +1241,16 @@ function dateinameZuVersion(vs) {
     const satz = vs.closest('fieldset[id^="edit-files-"]');
     const legende = satz && satz.querySelector(':scope > legend');
     if (legende) {
-        const t = (legende.textContent || '').trim();
+        const t = legendenName(legende);
+        const original = ingestOriginalnamen.get(t);
+        if (original) {
+            if (!legende.querySelector('.dora-originalname')) {
+                const o = createEl('span', 'dora-originalname', ' – Original: ' + original);
+                o.style.cssText = 'font-weight:normal; color:#4a5568;';
+                legende.appendChild(o);
+            }
+            return original;
+        }
         if (/\.[a-z0-9]{2,5}\b/i.test(t)) return t;
     }
     const zeile = vs.closest('tr');
@@ -1250,6 +1259,67 @@ function dateinameZuVersion(vs) {
         if (treffer) return treffer[0];
     }
     return '';
+}
+
+// Im Ingest (plupload) benennt DORA hochgeladene Dateien auf dem Server um
+// (z.B. "76700fd0...b20da9.pdf"); der Originalname kommt im Formular nicht mehr
+// an. Deshalb merkt sich der Helper die Namen aus der Upload-Liste, solange sie
+// zu sehen ist, und ordnet sie nach dem Hochladen den neuen Datei-Kaesten in
+// derselben Reihenfolge zu. Nur wenn die Anzahl genau passt - sonst wird nicht
+// geraten.
+const ingestOriginalnamen = new Map();   // Servername -> Originalname
+let ingestWarteschlange = null;          // { namen: [...], vorher: Set }
+
+// Dateiname aus der Legende eines Datei-Kastens, ohne Zusaetze des Helpers
+// (Originalname, Ampel des PDF-Abgleichs): nur der erste Textknoten zaehlt.
+function legendenName(legende) {
+    if (!legende) return '';
+    // erster nicht-leerer Textknoten, der nicht in einem Zusatz des Helpers steht
+    const gang = document.createTreeWalker(legende, NodeFilter.SHOW_TEXT, {
+        acceptNode: k => (k.nodeValue.trim() && !(k.parentElement && k.parentElement.closest('[class^="dora-"], [class*=" dora-"]')))
+            ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+    });
+    const erster = gang.nextNode();
+    return (erster ? erster.nodeValue : '').trim();
+}
+
+function dateiKastenNamen() {
+    return Array.from(document.querySelectorAll('fieldset[id^="edit-files-"] > legend'))
+        .map(legendenName).filter(Boolean);
+}
+
+function pluploadNamenMerken() {
+    const namen = Array.from(document.querySelectorAll('.plupload_filelist .plupload_file_name span'))
+        .map(el => (el.textContent || '').trim()).filter(Boolean);
+    if (namen.length) {
+        // Upload-Liste sichtbar: Namen und die schon vorhandenen Kaesten merken
+        if (!ingestWarteschlange || ingestWarteschlange.namen.join('\n') !== namen.join('\n')) {
+            ingestWarteschlange = { namen, vorher: new Set(dateiKastenNamen()) };
+        }
+        return;
+    }
+    if (!ingestWarteschlange) return;
+    const neu = dateiKastenNamen().filter(n => !ingestWarteschlange.vorher.has(n));
+    if (!neu.length) return;   // Upload laeuft noch
+    if (neu.length === ingestWarteschlange.namen.length) {
+        neu.forEach((servername, i) => ingestOriginalnamen.set(servername, ingestWarteschlange.namen[i]));
+    } else {
+        dhLog('DORA Helper: Upload-Namen nicht zuordenbar', ingestWarteschlange.namen, neu);
+    }
+    ingestWarteschlange = null;
+}
+
+// Waehrend des Uploads aendert sich die Fortschrittsanzeige laufend, der
+// verzoegerte Scan kommt dann womoeglich erst nach dem Upload. Deshalb die
+// Namen zusaetzlich direkt beim Klick auf "Start upload" bzw. beim Hinzufuegen
+// merken (Capture-Phase, bevor plupload reagiert).
+if (!window.doraPluploadNamenGebunden) {
+    window.doraPluploadNamenGebunden = true;
+    document.addEventListener('mousedown', e => {
+        if (e.target && e.target.closest && e.target.closest('.plupload_start, .plupload_button')) {
+            try { pluploadNamenMerken(); } catch (err) { /* naechster Scan versucht es erneut */ }
+        }
+    }, true);
 }
 
 function supplementVersionNachDateiname() {
