@@ -68,7 +68,17 @@
         "journal_neu.js",
         "opf_pdf.js",
         "artnamen.js",
-        "content.js"
+        "content.js",
+        "content_schreibweise.js",
+        "content_journal.js",
+        "content_seite.js",
+        "content_abruf.js",
+        "content_formular.js",
+        "content_pdfquellen.js",
+        "content_pruefung.js",
+        "content_batchqc.js",
+        "content_funding.js",
+        "content_start.js"
       ],
       "css": [
         "styles.css"
