@@ -5997,12 +5997,14 @@ function injectBulkDataTool() {
             // Knopf direkt hinter den Titeltext (nicht ins <label>, dessen Text
             // anderswo als Feldname gelesen wird), Kasten darunter
             label.style.display = 'inline';
-            teile.umschalter.style.marginLeft = '8px';
+            // Abstand nach unten: das <label> ist jetzt inline und bringt keinen
+            // eigenen Abstand mehr mit, sonst klebt der Knopf an der Panel-Umrandung
+            teile.umschalter.style.margin = '2px 0 8px 8px';
             label.insertAdjacentElement('afterend', teile.umschalter);
             teile.umschalter.insertAdjacentElement('afterend', teile.koerper);
         } else {
             // Unbekannter Aufbau: wie bisher als eigene Zeile vor das Feld
-            teile.umschalter.style.marginLeft = '0';
+            teile.umschalter.style.margin = '0';
             container.insertAdjacentElement('beforebegin', teile.umschalter);
             teile.umschalter.insertAdjacentElement('afterend', teile.koerper);
         }
