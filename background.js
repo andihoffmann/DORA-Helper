@@ -743,13 +743,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true; // Wichtig für asynchrone Antwort
     }
 
-    if (request.action === "fetchPsiData") {
-        fetchPsiAffiliations(request.url)
-            .then(data => sendResponse({ success: true, data: data }))
-            .catch(err => sendResponse({ success: false, error: err.message }));
-        return true;
-    }
-
     if (request.action === "analyzePdf") {
         analyzePdf(request.fileData, request.institut)
             .then(data => sendResponse({ success: true, data: data }))
@@ -1082,48 +1075,6 @@ async function fetchMetadata(doi) {
         };
     } catch (error) {
         throw new Error("Netzwerkfehler oder ungültige DOI");
-    }
-}
-
-async function fetchDoajMetadata(issns) {
-    if (!issns || issns.length === 0) return null;
-
-    // Check availability of each ISSN until one matches or all fail
-    // API: https://doaj.org/api/search/journals/issn:{issn}
-    // Note: DOAJ API allows searching by ISSN. We can just check the first one that returns a hit.
-
-    for (const issn of issns) {
-        try {
-            const cleanIssn = issn.trim();
-            const res = await fetch(`https://doaj.org/api/search/journals/issn:${cleanIssn}`);
-            if (res.ok) {
-                const data = await res.json();
-                if (data.total > 0 && data.results && data.results.length > 0) {
-                    // Found in DOAJ
-                    const journal = data.results[0].bibjson;
-                    return {
-                        in_doaj: true,
-                        title: journal.title,
-                        license: journal.license ? journal.license.map(l => l.type).join(', ') : null,
-                        oa_start: journal.oa_start ? journal.oa_start.year : null
-                    };
-                }
-            }
-        } catch (e) {
-            console.warn(`DOAJ fetch failed for ${issn}:`, e);
-        }
-    }
-
-    return { in_doaj: false };
-}
-
-async function fetchPsiAffiliations(url) {
-    try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-        return await response.json();
-    } catch (error) {
-        throw new Error("Failed to fetch PSI data: " + error.message);
     }
 }
 

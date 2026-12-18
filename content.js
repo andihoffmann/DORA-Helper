@@ -218,17 +218,6 @@ const DORA_FUNDING_STREAM_BY_INDEX = {
 //   3. Regeln: chemische Formeln, Abkuerzungen, Laendernamen
 // ---------------------------------------------------------------------------
 
-// Alle Elementsymbole - Grundlage fuer das Erkennen chemischer Formeln
-const ELEMENTSYMBOLE = ['H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne',
-    'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl', 'Ar', 'K', 'Ca', 'Sc', 'Ti', 'V',
-    'Cr', 'Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Zn', 'Ga', 'Ge', 'As', 'Se', 'Br',
-    'Kr', 'Rb', 'Sr', 'Y', 'Zr', 'Nb', 'Mo', 'Tc', 'Ru', 'Rh', 'Pd', 'Ag',
-    'Cd', 'In', 'Sn', 'Sb', 'Te', 'I', 'Xe', 'Cs', 'Ba', 'La', 'Ce', 'Pr',
-    'Nd', 'Pm', 'Sm', 'Eu', 'Gd', 'Tb', 'Dy', 'Ho', 'Er', 'Tm', 'Yb', 'Lu',
-    'Hf', 'Ta', 'W', 'Re', 'Os', 'Ir', 'Pt', 'Au', 'Hg', 'Tl', 'Pb', 'Bi',
-    'Po', 'At', 'Rn', 'Fr', 'Ra', 'Ac', 'Th', 'Pa', 'U', 'Np', 'Pu', 'Am',
-    'Cm', 'Bk', 'Cf', 'Es', 'Fm', 'Md', 'No', 'Lr', 'Rf', 'Db', 'Sg', 'Bh',
-    'Hs', 'Mt', 'Ds', 'Rg', 'Cn', 'Nh', 'Fl', 'Mc', 'Lv', 'Ts', 'Og'];
 // Fuer das Zerlegen von Formeln zaehlen nur Elemente, die in Umwelt- und
 // Materialforschung wirklich vorkommen. Sonst waere "nh4" mehrdeutig, weil
 // es auch als Nihonium (Nh) gelesen werden koennte.
@@ -6945,48 +6934,6 @@ function extractPdfFromHtml(html, baseUrl) {
     }
 
     return null;
-}
-
-function checkScopusAffiliation(doi, container) {
-    const statusDiv = createEl('div', 'dora-affiliation-status', '');
-    const icon = createEl('span', '', '✉️');
-    icon.style.cssText = 'font-size: 1.2em; margin-right: 4px;';
-    statusDiv.appendChild(icon);
-    statusDiv.appendChild(document.createTextNode(' ⏳ Scopus...'));
-    statusDiv.style.cssText = 'margin-bottom: 10px; font-size: 0.8em; color: #666; padding: 3px 8px; background: #f8f9fa; border-radius: 4px; border: 1px solid #eee; width: fit-content; display: flex; align-items: center;';
-    container.appendChild(statusDiv);
-
-    chrome.runtime.sendMessage({ action: "checkScopus", doi: doi }, (response) => {
-        if (response && response.success) {
-            const data = response.data;
-            if (data.isLib4Ri) {
-                let displayAffil = data.affiliation;
-                if (displayAffil.length > 35) displayAffil = displayAffil.substring(0, 32) + '...';
-                statusDiv.replaceChildren(); // Clear
-                statusDiv.appendChild(icon.cloneNode(true));
-                statusDiv.appendChild(document.createTextNode(' ✅ '));
-                const b = createEl('b', '', 'Scopus: ');
-                statusDiv.appendChild(b);
-                statusDiv.appendChild(document.createTextNode(displayAffil));
-                statusDiv.title = "Corresponding Author ist Lib4Ri affiliiert: " + data.affiliation;
-                statusDiv.style.backgroundColor = '#f0fff4';
-                statusDiv.style.borderColor = '#c6f6d5';
-                statusDiv.style.color = '#22543d';
-            } else {
-                statusDiv.replaceChildren(); // Clear
-                statusDiv.appendChild(icon.cloneNode(true));
-                const b = createEl('b', '', 'Scopus: ');
-                statusDiv.appendChild(b);
-                statusDiv.appendChild(document.createTextNode(' Extern'));
-                statusDiv.title = "Keine Lib4Ri-Affiliation gefunden. Gefunden: " + (data.affiliation || "Keine Daten");
-                statusDiv.style.backgroundColor = '#fffaf0';
-                statusDiv.style.borderColor = '#fbd38d';
-                statusDiv.style.color = '#9c4221';
-            }
-        } else {
-            statusDiv.style.display = 'none'; // Optional: Ausblenden bei Fehler
-        }
-    });
 }
 
 // --- LISTENERS ---
