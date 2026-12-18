@@ -370,12 +370,35 @@ function startObserver() {
         }).catch(e => console.warn("DORA Helper: PSI Data Init failed", e));
     }
 
-    scanAndInject();
+    scanAndInjectGemessen();
     const observer = new MutationObserver((mutations) => {
         if (observerTimeout) clearTimeout(observerTimeout);
-        observerTimeout = setTimeout(() => { scanAndInject(); }, 500);
+        observerTimeout = setTimeout(() => { scanAndInjectGemessen(); }, 500);
     });
     observer.observe(document.body, { childList: true, subtree: true });
+}
+
+// Laufzeitmessung fuer scanAndInject (nur mit eingeschalteten Debug-Ausgaben
+// sichtbar): jeder Durchlauf ueber 50 ms wird gemeldet, dazu alle 20
+// Durchlaeufe eine Zusammenfassung. So laesst sich im Alltag sehen, ob die
+// Pruefung nach Formularaenderungen spuerbar bremst.
+const scanMessung = { anzahl: 0, summe: 0, max: 0 };
+
+function scanAndInjectGemessen() {
+    const t0 = performance.now();
+    try {
+        scanAndInject();
+    } finally {
+        const ms = performance.now() - t0;
+        scanMessung.anzahl++;
+        scanMessung.summe += ms;
+        scanMessung.max = Math.max(scanMessung.max, ms);
+        if (ms > 50) dhLog(`DORA Helper: scanAndInject dauerte ${ms.toFixed(0)} ms`);
+        if (scanMessung.anzahl % 20 === 0) {
+            dhLog(`DORA Helper: scanAndInject ${scanMessung.anzahl}x, Mittel `
+                + `${(scanMessung.summe / scanMessung.anzahl).toFixed(1)} ms, Maximum ${scanMessung.max.toFixed(0)} ms`);
+        }
+    }
 }
 
 function scanAndInject() {
