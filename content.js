@@ -1,5 +1,5 @@
 // content.js - Dora Lib4ri Helper
-// Version: 2.89
+// Version: 2.90
 
 // Debug-Ausgaben: console.log nur, wenn in den Einstellungen "Debug-Ausgaben"
 // eingeschaltet ist (Abschnitt "Fehlersuche"). Warnungen und Fehler bleiben.
