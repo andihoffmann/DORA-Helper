@@ -5979,27 +5979,45 @@ const BULK_FELDER = [
     }
 ];
 
+// Knopf und Kasten je Feld werden einmal gebaut und hier gehalten. Drupal baut das
+// Feld bei "Add another" per AJAX neu auf und wirft sie dabei aus dem DOM;
+// scanAndInject (MutationObserver) haengt dieselben Elemente danach wieder ein,
+// so bleiben eingetippter Text und Statusmeldung erhalten.
+const bulkElemente = {};
+
 function injectBulkDataTool() {
     BULK_FELDER.forEach(feld => {
         const container = feld.container();
-        if (!container || document.getElementById('dora-bulk-' + feld.art)) return;
-        // Vor dem Feld statt darin: Drupal ersetzt den Feldinhalt beim
-        // Hinzufügen von Zeilen per AJAX, der Block soll das überleben.
-        container.insertAdjacentElement('beforebegin', bulkBlockBauen(feld));
+        if (!container) return;
+        const teile = bulkElemente[feld.art] || (bulkElemente[feld.art] = bulkBlockBauen(feld));
+        if (teile.umschalter.isConnected && container.contains(teile.umschalter)) return;
+        // Feldtitel: direktes <label> des Drupal-Formularelements
+        const label = container.querySelector(':scope > label');
+        if (label) {
+            // Knopf direkt hinter den Titeltext (nicht ins <label>, dessen Text
+            // anderswo als Feldname gelesen wird), Kasten darunter
+            label.style.display = 'inline';
+            teile.umschalter.style.marginLeft = '8px';
+            label.insertAdjacentElement('afterend', teile.umschalter);
+            teile.umschalter.insertAdjacentElement('afterend', teile.koerper);
+        } else {
+            // Unbekannter Aufbau: wie bisher als eigene Zeile vor das Feld
+            teile.umschalter.style.marginLeft = '0';
+            container.insertAdjacentElement('beforebegin', teile.umschalter);
+            teile.umschalter.insertAdjacentElement('afterend', teile.koerper);
+        }
     });
 }
 
 function bulkBlockBauen(feld) {
-    const block = createEl('div', 'dora-bulk-inline');
-    block.id = 'dora-bulk-' + feld.art;
-    block.style.cssText = 'margin: 6px 0; font-size: 13px; font-family: sans-serif;';
-
-    const umschalter = createEl('button', 'dora-helper-button', '📋 ' + feld.titel.replace(/^\S+\s/, '') + ' ▾');
+    const umschalter = createEl('button', 'dora-helper-button dora-bulk-inline', '📋 ' + feld.titel.replace(/^\S+\s/, '') + ' ▾');
+    umschalter.id = 'dora-bulk-' + feld.art;
     umschalter.type = 'button';
-    umschalter.style.cssText = 'padding: 2px 8px; font-size: 0.85em;';
+    umschalter.style.cssText = 'padding: 2px 8px; font-size: 0.85em; font-family: sans-serif; vertical-align: baseline;';
 
-    const koerper = createEl('div');
-    koerper.style.cssText = 'display: none; margin-top: 6px; padding: 10px; border: 1px solid #17a2b8; border-radius: 4px; background: #f8f9fa; max-width: 560px;';
+    const koerper = createEl('div', 'dora-bulk-inline');
+    koerper.id = 'dora-bulk-' + feld.art + '-kasten';
+    koerper.style.cssText = 'display: none; margin: 6px 0; padding: 10px; font-size: 13px; font-family: sans-serif; border: 1px solid #17a2b8; border-radius: 4px; background: #f8f9fa; max-width: 560px;';
 
     const zeile = createEl('div');
     zeile.style.cssText = 'display: flex; gap: 10px; margin-bottom: 5px; align-items: center;';
@@ -6029,7 +6047,6 @@ function bulkBlockBauen(feld) {
     fuss.appendChild(los); fuss.appendChild(status);
 
     koerper.appendChild(zeile); koerper.appendChild(eingabe); koerper.appendChild(fuss);
-    block.appendChild(umschalter); block.appendChild(koerper);
 
     umschalter.addEventListener('click', (e) => {
         e.preventDefault();
@@ -6057,7 +6074,7 @@ function bulkBlockBauen(feld) {
         eingabe.value = '';
         setTimeout(() => { status.textContent = ''; }, 3000);
     });
-    return block;
+    return { umschalter, koerper };
 }
 
 // Namensliste zerlegen ("Mueller, Thomas; John Doe ...") - fuer Autoren und Editoren
