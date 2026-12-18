@@ -77,13 +77,13 @@ When an edit page is opened in DORA, the assistant automatically scans for a DOI
     *   Gemessen an **480 echten DORA-Titeln** (120 je Sprache): 0 % Fehlalarm
         bei Deutsch, Französisch und Italienisch, 4 von 120 bei Englisch –
         davon drei Titel, die tatsächlich in Title Case erfasst sind.
-    *   **Reihenfolge im Skript**: Die Blöcke für Sentence case,
-        Schlagwort-Schreibweise und Handbuch stehen bewusst **vor**
-        `startObserver()`. Auf einer bereits geladenen Seite prüft der
-        Beobachter sofort; weiter unten deklarierte `const`/`let` wären dann
-        noch nicht initialisiert (`ReferenceError: can't access lexical
-        declaration`). Ein Startlauf-Test injiziert content.js in eine fertig
-        geladene Seite und hält das fest.
+    *   **Reihenfolge der Skripte**: Das Inhaltsskript ist auf mehrere
+        Dateien verteilt (`content.js` zuerst, `content_start.js` zuletzt;
+        Reihenfolge in `manifest.json`). Alle teilen sich einen
+        Gültigkeitsbereich. Gestartet wird erst in `content_start.js`, wenn
+        alle `const`/`let` angelegt sind – sonst `ReferenceError: can't
+        access lexical declaration`. Code, der schon beim Laden läuft, darf
+        nur Dinge aus derselben oder einer früheren Datei benutzen.
 *   **⟳ Journal neu abfragen**: Unter dem Feld *Journal Title* sitzt ein Knopf,
     der die Journalangaben frisch holt – **Titel, Abkürzung, Publisher, ISSN,
     E-ISSN und die PID**. Sie stammen aus einem MADS-Objekt der Sammlung
