@@ -202,7 +202,22 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
             laeuft: { rand: '#0073e6', grund: '#ebf8ff', zeichen: '⏳' }
         };
 
+        // Im Ingest steht in der Adresse nur die Sammlung (psi:publications),
+        // fuer jede Neuaufnahme gleich. Jede Aufnahme bekommt deshalb eine
+        // eigene Kennung, sonst erscheinen Ergebnisse frueherer Uploads.
+        function istIngest() {
+            return /\/ingest(\/|$)/.test(window.location.pathname);
+        }
+
+        function ingestKennung() {
+            const gemerkt = sitzungLesen(INGEST_META_KEY, null);
+            if (gemerkt && gemerkt.id && Date.now() - gemerkt.zeit < 12 * 3600 * 1000) return gemerkt.id;
+            const doi = new URLSearchParams(window.location.search).get('doi');
+            return doi ? 'doi:' + pdfAbgleichDoiNorm(doi) : 'unbekannt';
+        }
+
         function seitenSchluessel() {
+            if (istIngest()) return 'ingest:' + ingestKennung();
             const m = window.location.pathname.match(/islandora\/object\/([^/]+)/);
             return m ? decodeURIComponent(m[1]) : 'ingest';
         }
@@ -245,15 +260,22 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
         }
 
         function formularMerken() {
-            if (seitenSchluessel() !== 'ingest' || !document.getElementById('edit-titleinfo-title-text-format-value')) return;
+            if (!istIngest() || !document.getElementById('edit-titleinfo-title-text-format-value')) return;
             const titel = formularTitel();
             if (!titel) return;
             const doiFeld = document.getElementById('edit-identifiers-doi');
+            const doi = doiFeld ? doiFeld.value.trim() : '';
+            // gleiche Aufnahme (Titel + DOI unveraendert) behaelt ihre Kennung,
+            // eine neue bekommt eine neue - und damit eine leere Ergebnisliste
+            const vorher = sitzungLesen(INGEST_META_KEY, null);
+            const gleich = vorher && vorher.id && vorher.titel === titel && vorher.doi === doi
+                && Date.now() - vorher.zeit < 12 * 3600 * 1000;
             sitzungSchreiben(INGEST_META_KEY, {
-                titel, autoren: formularAutoren(),
-                doi: doiFeld ? doiFeld.value.trim() : '',
+                id: gleich ? vorher.id : 'i' + Date.now().toString(36),
+                titel, autoren: formularAutoren(), doi,
                 zeit: Date.now()
             });
+            referenzVersprechen = null;
         }
 
         document.addEventListener('click', e => {
@@ -281,7 +303,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
         }
 
         async function referenzHolen() {
-            const pid = seitenSchluessel();
+            const pid = istIngest() ? '' : seitenSchluessel();
             const ref = { titel: [], autoren: [], doi: '', quelle: [] };
 
             if (istObjektPid(pid)) {
@@ -307,7 +329,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.r
             }
 
             if (!ref.doi) {
-                ref.doi = sessionStorage.getItem('dora_helper_current_doi_' + pid)
+                ref.doi = (pid && sessionStorage.getItem('dora_helper_current_doi_' + pid))
                     || new URLSearchParams(window.location.search).get('doi') || '';
             }
             ref.doi = pdfAbgleichDoiNorm(ref.doi);
