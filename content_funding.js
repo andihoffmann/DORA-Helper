@@ -1210,6 +1210,67 @@ function renderSupplementList(container, items, verlagStatus) {
     });
 }
 
+// --- Supplements am Dateinamen erkennen --------------------------------------
+// Neu hochgeladene Dateien stehen in DORA immer auf "Published version". Fuer
+// Zusatzmaterial ist das falsch und verwirrt, weil dann auch der
+// Crossref-Lizenzabgleich erscheint. Verlage benennen Supplements nach festen
+// Mustern; passt der Dateiname, stellt der Helper die Version einmalig auf
+// "Supplemental material". Wer es danach von Hand aendert, behaelt seine Wahl.
+const SUPPLEMENT_DATEINAMEN = [
+    /[-_.]mmc\d*\.[a-z0-9]+$/i,                  // Elsevier, Cell Press: ...-mmc1.pdf
+    /[-_]sup[-_]?\d+/i,                           // Wiley, AGU: ...-sup-0001-...
+    /_si_\d+/i,                                   // ACS: es3c01234_si_001.pdf
+    /moesm\d+|_esm\.[a-z0-9]+$/i,                 // Springer, Nature: ..._MOESM1_ESM.pdf
+    /[-_.]s\d{3}\.[a-z0-9]+$/i,                   // MDPI, PLOS: ...-s001.pdf, .s001.pdf
+    /\.sapp\.[a-z0-9]+$/i,                        // PNAS: ...sapp.pdf
+    /_sm\d*\.[a-z0-9]+$/i,                        // Science, Taylor & Francis: ..._sm.pdf
+    /^(data_sheet|supplementary_material|table|image|presentation|video)_\d+\./i, // Frontiers
+    /supp(?:l(?:ement(?:ary|al)?)?)?(?:[-_ .]|\d|info|mat)/i, // ...-supplement.pdf, supp1, SuppMat
+    /support(?:ing)?[-_ ]?info/i,                // Supporting Information
+    /(?:^|[-_ .])esi(?:[-_ .]|\d|$)/i               // RSC: Electronic Supplementary Information
+];
+
+function istSupplementDateiname(name) {
+    const n = String(name || '').trim().replace(/^.*[\\/]/, '');
+    return Boolean(n) && SUPPLEMENT_DATEINAMEN.some(re => re.test(n));
+}
+
+// Dateiname zur Versionsauswahl: Legende des Datei-Fieldsets, sonst die
+// Tabellenzeile, wenn sie genau eine Versionsauswahl und einen Dateinamen hat.
+function dateinameZuVersion(vs) {
+    const satz = vs.closest('fieldset[id^="edit-files-"]');
+    const legende = satz && satz.querySelector(':scope > legend');
+    if (legende) {
+        const t = (legende.textContent || '').trim();
+        if (/\.[a-z0-9]{2,5}\b/i.test(t)) return t;
+    }
+    const zeile = vs.closest('tr');
+    if (zeile && zeile.querySelectorAll('select[id*="-document-version"]').length === 1) {
+        const treffer = (zeile.textContent || '').match(/[^\s\\/]+\.(?:pdf|docx?|xlsx?|csv|zip|txt|pptx?|mp4|png|jpe?g|tiff?)\b/i);
+        if (treffer) return treffer[0];
+    }
+    return '';
+}
+
+function supplementVersionNachDateiname() {
+    document.querySelectorAll('select[id*="-document-version"]').forEach(vs => {
+        const name = dateinameZuVersion(vs);
+        if (!name || vs.dataset.doraSupplementName === name) return;
+        vs.dataset.doraSupplementName = name;   // je Datei nur einmal
+        if (!istSupplementDateiname(name)) return;
+        if ((vs.value || '').trim().toLowerCase() !== 'published version') return;
+        const ziel = Array.from(vs.options).find(o => /supplement/i.test(o.textContent || '') || /supplement/i.test(o.value));
+        if (!ziel) return;
+        vs.value = ziel.value;
+        vs.dispatchEvent(new Event('change', { bubbles: true }));
+        vs.title = `Vom DORA Helper gesetzt: Der Dateiname «${name}» deutet auf Zusatzmaterial.`;
+        const hinweis = createEl('span', 'dora-supplement-version-hinweis', '📎 vom Helper gesetzt (Dateiname)');
+        hinweis.title = vs.title;
+        hinweis.style.cssText = 'margin-left:6px; font-size:11px; color:#2b6cb0;';
+        vs.insertAdjacentElement('afterend', hinweis);
+    });
+}
+
 // Schaltfläche neben den PDF-Upload-Feldern
 function injectSupplementButtonsIntoUploadForm(doi) {
     if (!doi) return;

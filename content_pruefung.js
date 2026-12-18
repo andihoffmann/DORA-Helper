@@ -1320,6 +1320,9 @@ function initPdfLicenseChecker() {
     }
     dhLog(`DORA-Helper: Found ${versionSelects.length} PDF(s).`);
 
+    // Supplements am Dateinamen erkennen und auf "Supplemental material" stellen
+    try { supplementVersionNachDateiname(); } catch (e) { console.warn('DORA Helper: Supplement-Erkennung', e); }
+
     // Check if we are on the pdf management screen or ingest screen
     let objectIdMatch = window.location.href.match(/islandora\/object\/([^/]+)/);
     let pid = objectIdMatch ? objectIdMatch[1] : null;
