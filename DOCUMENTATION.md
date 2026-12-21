@@ -657,7 +657,7 @@ The assistant validates form fields as you type, highlighting issues with a **re
         oder „(Equation presented)“ im Text, häufig am PSI in Titel und Abstract.
         Jedes Textfeld mit einem solchen Platzhalter bekommt einen **roten Rahmen**
         und eine Meldung in der Fehlerliste; im WYSIWYG-Editor wird die Stelle
-        zusätzlich **orange hinterlegt**. Erkannt wird nur die Form in Klammern,
+        zusätzlich **hellrot hinterlegt** (wie die Artnamen). Erkannt wird nur die Form in Klammern,
         damit ein normaler Satz („the formula presented in Eq. 3“) nicht auffällt.
 *   **Σ Formelzeichen** (`formeln.js`): Unter jedem Texteditor (Titel, Abstract
         usw.) öffnet der Knopf eine Tafel mit griechischen Buchstaben (klein und

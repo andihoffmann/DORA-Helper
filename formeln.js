@@ -3,7 +3,7 @@
 //    steht "(Formula presented)", "[Formula presented]" oder "(Equation
 //    presented)". Das ist immer ein Fehler im Datensatz (haeufig am PSI, in
 //    Titel und Abstract). validateForm meldet ihn und hinterlegt die Stelle
-//    im Editor orange.
+//    im Editor hellrot (wie die Artnamen).
 // 2. Formelzeichen: Unter den Texteditoren (CKEditor, z.B. Titel und Abstract)
 //    oeffnet "Σ Formelzeichen" eine Auswahl der haeufigsten Zeichen. Ein Klick
 //    setzt das Zeichen an der Schreibmarke ein. Im Editor wird das Zeichen
@@ -13,7 +13,7 @@
 
 const FORMEL_PLATZHALTER = /[([]\s*(?:formula|equation|math(?:ematical)?\s+formula|chemical\s+formula)\s+(?:is\s+)?presented\s*\.?\s*[)\]]/gi;
 const FORMEL_HIGHLIGHT = 'dora-formel';
-const FORMEL_HIGHLIGHT_CSS = '::highlight(' + FORMEL_HIGHLIGHT + ') { background-color: #ffd8a8; color: #000; }';
+const FORMEL_HIGHLIGHT_CSS = '::highlight(' + FORMEL_HIGHLIGHT + ') { background-color: #ffcdd2; color: #000; }';
 
 function formelPlatzhalterIn(text) {
     FORMEL_PLATZHALTER.lastIndex = 0;
