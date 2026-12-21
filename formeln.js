@@ -41,8 +41,11 @@ function formelFeldBeschriftung(feld) {
         const label = huelle && huelle.querySelector('label');
         if (label) text = label.innerText || label.textContent || '';
     }
-    text = text.replace(/📖|Aa → Sentence case|↶ Rückgängig|Σ Formelzeichen[^\n]*/g, '')
-        .replace(/\s*\*\s*$/, '').replace(/\s+/g, ' ').trim();
+    // Manche Labels tragen DORAs Hinweistext davor ("The title should not
+    // end with ..."); der Feldname steht in der letzten Zeile.
+    const zeilen = text.replace(/📖|Aa → Sentence case|↶ Rückgängig|Σ Formelzeichen[^\n]*/g, '')
+        .split('\n').map(z => z.replace(/\s*\*\s*$/, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    text = zeilen.length ? zeilen[zeilen.length - 1] : '';
     return text || feld.name || feld.id || 'Feld';
 }
 
