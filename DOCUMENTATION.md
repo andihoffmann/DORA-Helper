@@ -666,6 +666,11 @@ The assistant validates form fields as you type, highlighting issues with a **re
         z. B. einen markierten Platzhalter. Im WYSIWYG-Editor wird das Zeichen
         selbst eingefügt, im reinen Textmodus („Switch to plain text editor“) der
         HTML-Code (`&alpha;`, `&radic;`). Der Tooltip jedes Knopfs nennt den Code.
+        **x̄ Überstrich** (z. B. tt̄): setzt den Strich auf das Zeichen vor der
+        Schreibmarke oder auf die markierten Zeichen; ein zweiter Klick nimmt ihn
+        wieder weg. Technisch ein kombinierendes Zeichen (ein Buchstabe: U+0304
+        `&#772;`, mehrere: U+0305 `&#773;`, durchgehende Linie) – bleibt also
+        reiner Text und braucht keine Formatierung.
 *   **PSI Affiliation Check**: Validates Group, Lab, and Division against historical data for the publication year.
 *   **Error Summary Panel**: A minimizable panel at the bottom right provides a "to-do list" of issues to fix before saving.
 
