@@ -652,6 +652,20 @@ The assistant validates form fields as you type, highlighting issues with a **re
         sie verschwindet, sobald der Name kursiv gesetzt ist. Jede Änderung im
         Editor (auch über den Kursiv-Knopf) löst nach 0,4 s Ruhe eine neue Prüfung aus. Ein nicht kursiver
         Punkt in einer Abkürzung („*P*. *abies*“) gilt nicht als Fehler. Nicht geprüft: Gattungsnamen allein, Trivialnamen.
+*   **Formel-Platzhalter** (`formeln.js`): Beim Import aus Scopus fehlen
+        Formeln oft; stattdessen steht „(Formula presented)“, „[Formula presented]“
+        oder „(Equation presented)“ im Text, häufig am PSI in Titel und Abstract.
+        Jedes Textfeld mit einem solchen Platzhalter bekommt einen **roten Rahmen**
+        und eine Meldung in der Fehlerliste; im WYSIWYG-Editor wird die Stelle
+        zusätzlich **orange hinterlegt**. Erkannt wird nur die Form in Klammern,
+        damit ein normaler Satz („the formula presented in Eq. 3“) nicht auffällt.
+*   **Σ Formelzeichen** (`formeln.js`): Unter jedem Texteditor (Titel, Abstract
+        usw.) öffnet der Knopf eine Tafel mit griechischen Buchstaben (klein und
+        gross), Wurzel, ±, ×, ≈, ≤, ≥, ∞, ∂, ∫, ∑, Å, ‰ und Pfeilen (→, ⇌ …). Ein
+        Klick setzt das Zeichen an der Schreibmarke ein bzw. ersetzt die Auswahl,
+        z. B. einen markierten Platzhalter. Im WYSIWYG-Editor wird das Zeichen
+        selbst eingefügt, im reinen Textmodus („Switch to plain text editor“) der
+        HTML-Code (`&alpha;`, `&radic;`). Der Tooltip jedes Knopfs nennt den Code.
 *   **PSI Affiliation Check**: Validates Group, Lab, and Division against historical data for the publication year.
 *   **Error Summary Panel**: A minimizable panel at the bottom right provides a "to-do list" of issues to fix before saving.
 

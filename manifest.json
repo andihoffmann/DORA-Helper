@@ -68,6 +68,7 @@
         "journal_neu.js",
         "opf_pdf.js",
         "artnamen.js",
+        "formeln.js",
         "content.js",
         "content_schreibweise.js",
         "content_journal.js",

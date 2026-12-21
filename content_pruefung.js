@@ -271,6 +271,17 @@ function validateForm() {
         });
     }
 
+    // Rule 6: Platzhalter fuer fehlende Formeln ("(Formula presented)" aus
+    // dem Scopus-Import) in allen Textfeldern. Laeuft zuletzt und markiert nur.
+    if (typeof pruefeFormelPlatzhalter === 'function') {
+        regel('Formel-Platzhalter', () => {
+            attachListener(document.getElementById(ABSTRACT_FELD_ID));
+            pruefeFormelPlatzhalter(errors, {
+                markieren: (el, fehler, text) => { if (el) markError(el, fehler, text || ''); }
+            });
+        });
+    }
+
     // Render Summary - immer, damit nie ein veralteter Stand stehen bleibt
     renderErrorSummary(errors);
 }

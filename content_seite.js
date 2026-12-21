@@ -476,6 +476,7 @@ function scanAndInject() {
     injectBulkDataTool();
     injectScopusEidImportButton();
     injectCaseChanger();
+    injectFormelzeichen();
     injectDoraAutocompletes();
     injectJournalReloadButton();
     injectFundingFormPanel();
